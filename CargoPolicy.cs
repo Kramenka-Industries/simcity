@@ -42,6 +42,13 @@ internal static class CargoPolicy
                 height: LauncherHeightMeters)
     };
 
+    /// <summary>Enables cargo loading without faction inventory when the host applies mission settings.</summary>
+    public static void IgnoreCargoSupply(ref bool __0)
+    {
+        // The editor must preserve the mission author's choice when saving a mission.
+        if (GameManager.gameState != GameState.Editor) __0 = true;
+    }
+
     /// <summary>Returns whether the aircraft key has cargo rules.</summary>
     public static bool Supports(string aircraft) => aircraft != null && AircraftRules.ContainsKey(aircraft);
 

@@ -11,7 +11,9 @@ A BepInEx 5 plugin for Nuclear Option 0.35.2. Select the aircraft's cargo mount 
 
 The mod keeps higher limits supplied by aircraft mods. It raises the full VL-49 and C-75 bays and the Chimera cargo bays to at least 7.9 m of clearance. The game checks fixed vehicle heights even when launchers are stowed. This accommodates HLT-CRAM, HLT-HEL and StratoLance R9. Other cargo can use the extra clearance too. The Ibis full bay gains enough width and height for LCV25 AA and AT.
 
-The game still packs each unit's footprint and checks remaining mass, mission restrictions, price, depot access and faction supply. A vehicle that fits can still be missing at an airbase without a depot or stock. Use the mission editor to check fit independently of supply. In multiplayer, use the plugin on the server and clients so loadout validation and packing agree.
+The host enables **Ignore Inventory for Cargo** for all factions and aircraft during play. Loading vehicles does not require or consume faction stock. This also applies when a mission changes the setting during play. The mission editor keeps the author's setting.
+
+Choose an airbase with an active vehicle depot. Select the full Cargo Bay and open **Manage Cargo**. The game still checks available space, remaining mass, mission restrictions and price. In multiplayer, install the plugin on the server and clients. A client alone cannot change the server's inventory rules.
 
 [MC-260 1.2.6](https://github.com/Aryx3D/Aryx-MC260-Chimera/releases/tag/1.2.6) uses [Blueprinter](https://github.com/nikkorap/NOBlueprinter-Releases/releases/tag/2.2.1) and one cargo bay. Simcity increases usable length from 13 to 16.2 m to fit six rows of Hexhounds. Other loads can use that space and may clip through the aircraft. For the Hexhound burst, load exactly eight Hexhound GMGs and eight Hexhound SAMs in one bay. The first drop starts the sequence. Each subsequent drop waits at least 0.6 seconds and until the ramp clears.
 

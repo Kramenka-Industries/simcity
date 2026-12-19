@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using NuclearOption.SavedMission;
 using Simcity;
 using UnityEngine;
 
@@ -17,6 +19,32 @@ var trailer = (VehicleDefinition)RuntimeHelpers.GetUninitializedObject(typeof(Ve
 trailer.mass = 18000f;
 trailer.width = 2.8f;
 trailer.length = 10.5f;
+
+// Escalation starts both factions without HLT-HEL inventory.
+var state = typeof(GameManager).GetProperty(nameof(GameManager.gameState));
+var originalState = GameManager.gameState;
+var hq = (FactionHQ)RuntimeHelpers.GetUninitializedObject(typeof(FactionHQ));
+var savedCargo = new CargoLoad(new List<string> { "LaserTrailer1" });
+try
+{
+    foreach (var mode in new[] { GameState.SinglePlayer, GameState.Multiplayer, GameState.Editor })
+    {
+        state.SetValue(null, mode);
+        foreach (var missionSetting in new[] { false, true })
+        {
+            var ignoreStock = missionSetting;
+            CargoPolicy.IgnoreCargoSupply(ref ignoreStock);
+            Check(ignoreStock == (mode != GameState.Editor || missionSetting), mode + " cargo inventory");
+            if (mode == GameState.Editor) continue;
+            hq.ignoreCargoSupply = ignoreStock;
+            Check(savedCargo.AvailableFromHQ(hq, new()), mode + " saved HLT-HEL loadout without stock");
+        }
+    }
+}
+finally
+{
+    state.SetValue(null, originalState);
+}
 
 // Dimensions and definition masses from 0.35.2, in meters and kilograms.
 foreach (var jet in new[] { false, true })
@@ -178,7 +206,7 @@ using (BlueprinterIntegration.Subscribe(typeof(TestApi), Refresh))
 TestApi.SetState(TestApi.State.ApplyingOps);
 TestApi.SetState(TestApi.State.Ready);
 Check(refreshes == 3, "Remove handlers on unload");
-Console.WriteLine("Cargo policy, deployment and Blueprinter lifecycle checks passed.");
+Console.WriteLine("Cargo inventory, policy, deployment and Blueprinter lifecycle checks passed.");
 
 /// <summary>Simulates the public loading lifecycle of Blueprinter 2.2.1.</summary>
 static class TestApi

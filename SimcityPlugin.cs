@@ -10,7 +10,7 @@ namespace Simcity;
 
 /// <summary>Integrates aircraft cargo limits, vehicle selection and server deployment with Nuclear Option.</summary>
 [BepInDependency("com.nikkorap.blueprinter", BepInDependency.DependencyFlags.SoftDependency)]
-[BepInPlugin(PluginId, "SimcityCargo", "0.9.0")]
+[BepInPlugin(PluginId, "SimcityCargo", "0.9.1")]
 public sealed class SimcityPlugin : BaseUnityPlugin
 {
     private const string PluginId = "ki.simcity";
@@ -63,6 +63,9 @@ public sealed class SimcityPlugin : BaseUnityPlugin
         harmony = new Harmony(PluginId);
         harmony.Patch(AccessTools.Method(typeof(Encyclopedia), "AfterLoad", Type.EmptyTypes),
             postfix: new HarmonyMethod(typeof(SimcityPlugin), nameof(ConfigureBays)));
+        // The selector, saved loadouts and server reservations all read the same synchronized HQ flag.
+        harmony.Patch(AccessTools.PropertySetter(typeof(FactionHQ), nameof(FactionHQ.NetworkignoreCargoSupply)),
+            prefix: new HarmonyMethod(typeof(CargoPolicy), nameof(CargoPolicy.IgnoreCargoSupply)));
         harmony.Patch(AccessTools.Method(typeof(CargoManagerUI), "GetUnitsThatFit"),
             postfix: new HarmonyMethod(typeof(SimcityPlugin), nameof(FilterVehicles)));
         harmony.Patch(AccessTools.Method(typeof(Spawner), nameof(Spawner.SpawnUnit)),
