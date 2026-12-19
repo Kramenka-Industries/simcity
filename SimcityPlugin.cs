@@ -9,7 +9,7 @@ namespace Simcity;
 
 /// <summary>Integrates aircraft cargo limits, vehicle selection and server deployment with Nuclear Option.</summary>
 [BepInDependency("com.nikkorap.blueprinter", BepInDependency.DependencyFlags.SoftDependency)]
-[BepInPlugin(PluginId, "SimcityCargo", "0.9.2")]
+[BepInPlugin(PluginId, "SimcityCargo", "0.9.3")]
 public sealed class SimcityPlugin : BaseUnityPlugin
 {
     private const string PluginId = "ki.simcity";
@@ -59,6 +59,8 @@ public sealed class SimcityPlugin : BaseUnityPlugin
             prefix: new HarmonyMethod(typeof(CargoPricing), nameof(CargoPricing.SetUnitPrice)));
         harmony.Patch(AccessTools.Method(typeof(WeaponManager), nameof(WeaponManager.GetCurrentValue)),
             postfix: new HarmonyMethod(typeof(CargoPricing), nameof(CargoPricing.AdjustCurrentValue)));
+        harmony.Patch(AccessTools.Method(typeof(GroundVehicle), nameof(GroundVehicle.DeployFromRamp)),
+            postfix: new HarmonyMethod(typeof(SimcityPlugin), nameof(OnRampDeployment)));
         harmony.Patch(AccessTools.Method(typeof(UnitCargo), nameof(UnitCargo.DeployNext)),
             postfix: new HarmonyMethod(typeof(SimcityPlugin), nameof(OnDeployNext)));
 
@@ -130,6 +132,14 @@ public sealed class SimcityPlugin : BaseUnityPlugin
         if (!instance.supportedBays.Contains(cargo)) return;
         // Filtering the picker alone preserves saved and remote loadouts.
         CargoPolicy.FilterVehicles(outList, instance.denied);
+    }
+
+    /// <summary>Starts temporary roof clearance for a server-side VL-49 ground drop.</summary>
+    private static void OnRampDeployment(GroundVehicle __instance, Unit ownerUnit)
+    {
+        if (ownerUnit is Aircraft aircraft && aircraft.IsServer &&
+            RampClearance.NeedsClearance(aircraft.definition.jsonKey, __instance.definition.jsonKey))
+            instance.StartCoroutine(RampClearance.ProtectExit(aircraft, __instance));
     }
 
     /// <summary>Schedules the next server drop for a Chimera Hexhound burst.</summary>

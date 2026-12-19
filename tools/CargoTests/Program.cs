@@ -211,6 +211,7 @@ TestApi.SetState(TestApi.State.ApplyingOps);
 TestApi.SetState(TestApi.State.Ready);
 Check(refreshes == 3, "Remove handlers on unload");
 PricingTests.Run();
+RampTests.Run();
 Console.WriteLine("Cargo inventory, policy, deployment, pricing and Blueprinter lifecycle checks passed.");
 
 /// <summary>Simulates the public loading lifecycle of Blueprinter 2.2.1.</summary>

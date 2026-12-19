@@ -13,7 +13,7 @@ The mod keeps higher limits supplied by aircraft mods. It raises the full VL-49 
 
 Both factions can load HLT and MSV vehicles. **Manage Cargo** offers the mobile **MSV R9 Stratolance Launcher** and, with the MC-260 mod installed, the stationary **R9 Stratolance SAM Launcher**. The stock R9 trailer stays hidden. Replace it in saved loadouts before deploying.
 
-All vehicles use the game's ramp exit position. SimcityCargo no longer moves tall vehicles 20 m behind the aircraft.
+All vehicles use the game's ramp exit position. When unloading HLT-CRAM or HLT-HEL on the ground, SimcityCargo temporarily disables contact between the trailer and the VL-49’s rear roof and tail. The ramp and floor still support the trailer. No extra spawn offset is applied.
 
 HLT and MSV tactical ballistic missile (TBM) launchers cost **$35 million each** for conventional variants and **$90 million each** for nuclear variants. These prices are fixed. Returning an aircraft refunds only the cargo still aboard.
 
