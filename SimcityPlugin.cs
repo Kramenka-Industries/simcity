@@ -4,27 +4,21 @@ using System.Linq;
 using BepInEx;
 using BepInEx.Configuration;
 using HarmonyLib;
-using UnityEngine;
 
 namespace Simcity;
 
 /// <summary>Integrates aircraft cargo limits, vehicle selection and server deployment with Nuclear Option.</summary>
 [BepInDependency("com.nikkorap.blueprinter", BepInDependency.DependencyFlags.SoftDependency)]
-[BepInPlugin(PluginId, "SimcityCargo", "0.9.1")]
+[BepInPlugin(PluginId, "SimcityCargo", "0.9.2")]
 public sealed class SimcityPlugin : BaseUnityPlugin
 {
     private const string PluginId = "ki.simcity";
-    private const float DefaultTallHeightMeters = 3.6f;
-    private const float DefaultClearanceMeters = 20f;
 
     // Harmony callbacks share the live plugin until Unity destroys it.
     private static SimcityPlugin instance;
     private readonly CargoDeployment deployment = new();
     private Harmony harmony;
     private BlueprinterIntegration blueprinter;
-    private ConfigEntry<float> tallCargoHeightThreshold;
-    private ConfigEntry<float> tallCargoClearanceDistance;
-    private ConfigEntry<string> vehicleSet;
     private ConfigEntry<string> denylist;
     private string[] denied;
     private readonly HashSet<CargoLimits> supportedBays = new();
@@ -40,13 +34,6 @@ public sealed class SimcityPlugin : BaseUnityPlugin
     /// <summary>Reads the cargo settings and subscribes to denylist updates.</summary>
     private void BindSettings()
     {
-        tallCargoHeightThreshold = Config.Bind("Cargo deployment", "TallCargoHeightThreshold", DefaultTallHeightMeters,
-            "Vehicles taller than this in meters are spawned clear of the ramp.");
-        tallCargoClearanceDistance = Config.Bind("Cargo deployment", "TallCargoClearanceDistance", DefaultClearanceMeters,
-            "Additional distance in meters behind the ramp for tall vehicles. Set to 0 to disable.");
-        vehicleSet = Config.Bind("Cargo", "VehicleSet", "HLT",
-            new ConfigDescription("Which logistics vehicle family to show in the cargo selector.",
-                new AcceptableValueList<string>("HLT", "MSV", "Both")));
         denylist = Config.Bind("Cargo", "VehicleNameDenylist", "hypersonic,ballistic,nuclear",
             "Comma-separated words to hide in the cargo selector, ignoring case.");
         denied = CargoPolicy.ParseDenylist(denylist.Value);
@@ -68,8 +55,10 @@ public sealed class SimcityPlugin : BaseUnityPlugin
             prefix: new HarmonyMethod(typeof(CargoPolicy), nameof(CargoPolicy.IgnoreCargoSupply)));
         harmony.Patch(AccessTools.Method(typeof(CargoManagerUI), "GetUnitsThatFit"),
             postfix: new HarmonyMethod(typeof(SimcityPlugin), nameof(FilterVehicles)));
-        harmony.Patch(AccessTools.Method(typeof(Spawner), nameof(Spawner.SpawnUnit)),
-            prefix: new HarmonyMethod(typeof(SimcityPlugin), nameof(ClearRamp)));
+        harmony.Patch(AccessTools.Method(typeof(WeaponChecker), nameof(WeaponChecker.VetCargo)),
+            prefix: new HarmonyMethod(typeof(CargoPricing), nameof(CargoPricing.SetUnitPrice)));
+        harmony.Patch(AccessTools.Method(typeof(WeaponManager), nameof(WeaponManager.GetCurrentValue)),
+            postfix: new HarmonyMethod(typeof(CargoPricing), nameof(CargoPricing.AdjustCurrentValue)));
         harmony.Patch(AccessTools.Method(typeof(UnitCargo), nameof(UnitCargo.DeployNext)),
             postfix: new HarmonyMethod(typeof(SimcityPlugin), nameof(OnDeployNext)));
 
@@ -139,22 +128,11 @@ public sealed class SimcityPlugin : BaseUnityPlugin
     private static void FilterVehicles(CargoLimits cargo, List<UnitDefinition> outList)
     {
         if (!instance.supportedBays.Contains(cargo)) return;
-        var family = instance.vehicleSet.Value;
-        var denied = instance.denied;
         // Filtering the picker alone preserves saved and remote loadouts.
-        outList.RemoveAll(item => item is VehicleDefinition &&
-            !CargoPolicy.ShowVehicle(item.jsonKey, item.unitName, family, denied));
+        CargoPolicy.FilterVehicles(outList, instance.denied);
     }
 
-    /// <summary>Applies the current clearance settings to a pending server spawn.</summary>
-    private static void ClearRamp(UnitDefinition unit, Unit owner, ref Vector3 spawnPosition)
-    {
-        if (owner is not Aircraft aircraft) return;
-        instance.deployment.ClearRamp(aircraft, unit, ref spawnPosition,
-            instance.tallCargoHeightThreshold.Value, instance.tallCargoClearanceDistance.Value);
-    }
-
-    /// <summary>Registers a server drop and starts any follow-up sequence.</summary>
+    /// <summary>Schedules the next server drop for a Chimera Hexhound burst.</summary>
     private static void OnDeployNext(UnitCargo __instance, CarriedUnit ___currentlyDeployingUnit)
     {
         var aircraft = __instance.GetAircraft();

@@ -11,6 +11,7 @@ namespace Simcity;
 internal static class CargoPolicy
 {
     internal const string Chimera = "Aryx_CargoPlane1";
+    private const string R9Trailer = "SAMTrailer1";
     private const StringComparison IgnoreCase = StringComparison.OrdinalIgnoreCase;
 
     private const float TarantulaFullKg = 24000f;
@@ -22,7 +23,7 @@ internal static class CargoPolicy
     private const float Lcv25WidthMeters = 2.4f;
     private const float Lcv25HeightMeters = 2.6f;
 
-    // The game checks fixed heights even when stowed. HLT-HEL and R9 both need 7.9 m.
+    // The game checks fixed heights even when stowed. HLT-HEL needs 7.9 m.
     private const float LauncherHeightMeters = 7.9f;
     // The MC-260 fits three Hexhounds across. Six 2.7 m rows accommodate the full burst.
     private const float ChimeraLengthMeters = 16.2f;
@@ -74,16 +75,27 @@ internal static class CargoPolicy
     public static string[] ParseDenylist(string value) =>
         (value ?? "").Split(',').Select(word => word.Trim()).Where(word => word.Length > 0).ToArray();
 
-    /// <summary>Returns whether the vehicle passes the selected family and case-insensitive name filters.</summary>
-    public static bool ShowVehicle(string key, string name, string family, string[] denied)
+    /// <summary>Removes the stock R9 trailer and vehicles excluded by name from the selector.</summary>
+    public static void FilterVehicles(List<UnitDefinition> choices, string[] denied)
     {
-        name ??= "";
-        key ??= "";
-        if (family == "HLT" && (name.StartsWith("MSV", IgnoreCase) || key.StartsWith("Truck2-", IgnoreCase))) return false;
-        if (family == "MSV" && (name.StartsWith("HLT", IgnoreCase) || key.StartsWith("HLT-", IgnoreCase))) return false;
+        // Only the stock R9 trailer has the 7.9 m height that caused deployment problems.
+        choices.RemoveAll(item => item is VehicleDefinition &&
+            (item.jsonKey == R9Trailer || IsDenied(item, denied)));
+    }
 
+    /// <summary>Returns whether the vehicle name contains a denylist term, ignoring case.</summary>
+    private static bool IsDenied(UnitDefinition item, string[] denied)
+    {
+        var name = item.unitName;
+        if (string.IsNullOrEmpty(name)) return false;
         foreach (var word in denied)
-            if (name.IndexOf(word, IgnoreCase) >= 0) return false;
-        return true;
+        {
+            if (name.IndexOf(word, IgnoreCase) < 0) continue;
+            // Existing configs include both terms. Keep them effective for vehicles outside the four TBM variants.
+            if ((word.Equals("nuclear", IgnoreCase) || word.Equals("ballistic", IgnoreCase)) &&
+                CargoPricing.LauncherPrice(item.jsonKey).HasValue) continue;
+            return true;
+        }
+        return false;
     }
 }

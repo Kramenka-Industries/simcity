@@ -9,7 +9,13 @@ A BepInEx 5 plugin for Nuclear Option 0.35.2. Select the aircraft's cargo mount 
 | C-75 Mercator | 130 t (stock) | — |
 | MC-260 Chimera 1.2.6 (optional) | 60 t (stock) | — |
 
-The mod keeps higher limits supplied by aircraft mods. It raises the full VL-49 and C-75 bays and the Chimera cargo bays to at least 7.9 m of clearance. The game checks fixed vehicle heights even when launchers are stowed. This accommodates HLT-CRAM, HLT-HEL and StratoLance R9. Other cargo can use the extra clearance too. The Ibis full bay gains enough width and height for LCV25 AA and AT.
+The mod keeps higher limits supplied by aircraft mods. It raises the full VL-49 and C-75 bays and the Chimera cargo bays to at least 7.9 m of clearance. The game checks fixed vehicle heights even when launchers are stowed. This accommodates HLT-CRAM and HLT-HEL. Other cargo can use the extra clearance too. The Ibis full bay gains enough width and height for LCV25 AA and AT.
+
+Both factions can load HLT and MSV vehicles. **Manage Cargo** offers the mobile **MSV R9 Stratolance Launcher** and, with the MC-260 mod installed, the stationary **R9 Stratolance SAM Launcher**. The stock R9 trailer stays hidden. Replace it in saved loadouts before deploying.
+
+All vehicles use the game's ramp exit position. SimcityCargo no longer moves tall vehicles 20 m behind the aircraft.
+
+HLT and MSV tactical ballistic missile (TBM) launchers cost **$35 million each** for conventional variants and **$90 million each** for nuclear variants. These prices are fixed. Returning an aircraft refunds only the cargo still aboard.
 
 The host enables **Ignore Inventory for Cargo** for all factions and aircraft during play. Loading vehicles does not require or consume faction stock. This also applies when a mission changes the setting during play. The mission editor keeps the author's setting.
 
@@ -21,11 +27,10 @@ Blueprinter is optional for the base game. When present, SimcityCargo reads its 
 
 ## Configuration
 
-In `BepInEx/config/ki.simcity.cfg`, the following preferences apply to the cargo selector. Saved loadouts keep their vehicles. When BepInEx updates a setting, filters take effect on the next selector refresh and clearance settings apply at spawn time.
+In `BepInEx/config/ki.simcity.cfg`, the following preferences apply to the cargo selector. Saved loadouts keep their vehicles. When BepInEx updates a setting, filters take effect on the next selector refresh.
 
-- Under `[Cargo]`, `VehicleSet` selects `HLT` (default), `MSV` or `Both`. Select `Both` to see both logistics families.
-- `VehicleNameDenylist` hides vehicle names containing any comma-separated term, ignoring case. The default is `hypersonic,ballistic,nuclear`.
-- Under `[Cargo deployment]`, vehicles taller than `TallCargoHeightThreshold` (3.6 m) spawn an extra `TallCargoClearanceDistance` (20 m) behind the ramp. Set the distance to zero to disable this.
+- The plugin ignores legacy `VehicleSet`, `TallCargoHeightThreshold` and `TallCargoClearanceDistance` settings.
+- Under `[Cargo]`, `VehicleNameDenylist` hides vehicle names containing any comma-separated term, ignoring case. The default is `hypersonic,ballistic,nuclear`. The four TBM launchers ignore the terms `ballistic` and `nuclear`. Other matching terms still hide them.
 
 ## Build and install
 

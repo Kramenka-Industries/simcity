@@ -20,6 +20,17 @@ trailer.mass = 18000f;
 trailer.width = 2.8f;
 trailer.length = 10.5f;
 
+trailer.jsonKey = "SAMTrailer1";
+trailer.unitName = "StratoLance R9 Launcher";
+trailer.height = 7.9f;
+var truck = (VehicleDefinition)RuntimeHelpers.GetUninitializedObject(typeof(VehicleDefinition));
+truck.jsonKey = "Truck2-RSAM";
+truck.unitName = "MSV R9 Stratolance Launcher";
+truck.mass = 18000f;
+truck.width = 2.7f;
+truck.length = 10.1f;
+truck.height = 3.4f;
+
 // Escalation starts both factions without HLT-HEL inventory.
 var state = typeof(GameManager).GetProperty(nameof(GameManager.gameState));
 var originalState = GameManager.gameState;
@@ -57,9 +68,9 @@ foreach (var jet in new[] { false, true })
     var limits = CargoPolicy.ExpandBay(key, "Cargo Bay", stockLimits);
     Check(limits.massLimit == (jet ? 130000f : 24000f), key + " capacity");
     Check(limits.dimensions.x == width && limits.dimensions.z == length, key + " floor");
+    Check(canFit(stockLimits, 0f, truck), key + " stock bay fits the MSV R9");
     foreach (var (name, vehicleHeight) in new[] { ("HLT-CRAM", 5f), ("HLT-HEL", 7.9f), ("StratoLance R9 Launcher", 7.9f) })
     {
-        Check(CargoPolicy.ShowVehicle("", name, "HLT", new[] { "hypersonic", "ballistic", "nuclear" }), name);
         trailer.height = vehicleHeight;
         Check(!canFit(stockLimits, 0f, trailer), key + " stock " + name);
         Check(canFit(limits, 0f, trailer), key + " " + name);
@@ -131,44 +142,31 @@ Check(drops.BeginDrop(aircraft, cargo, deploying) == null, "Unbalanced Hexhound 
 manifest[1].jsonKey = "Other";
 Check(drops.BeginDrop(aircraft, cargo, deploying) == null, "Unrelated cargo in a burst");
 
-// Unity normally populates this field when the vehicle model is created.
-var payload = typeof(CarriedUnit).GetField("definition", BindingFlags.Instance | BindingFlags.NonPublic);
-payload.SetValue(deploying, trailer);
-scene.Moving = true;
-var second = (CarriedUnit)RuntimeHelpers.GetUninitializedObject(typeof(CarriedUnit));
-payload.SetValue(second, trailer);
-drops.BeginDrop(aircraft, cargo, second);
-scene.SecondBay = second;
-scene.Moving = false;
-var other = (Aircraft)RuntimeHelpers.GetUninitializedObject(typeof(Aircraft));
-var position = scene.Exit;
-drops.ClearRamp(other, trailer, ref position, 3.6f, 20f);
-drops.ClearRamp(aircraft, manifest[0], ref position, 3.6f, 20f);
-Check(position == scene.Exit, "Ignore unrelated spawns");
-drops.ClearRamp(aircraft, trailer, ref position, 3.6f, 20f);
-Check(position == new Vector3(-10f, 2f, 8f), "Tall cargo moves behind the ramp on the aircraft heading");
-position = scene.Exit;
-drops.ClearRamp(aircraft, trailer, ref position, 3.6f, 20f);
-Check(position == scene.Exit, "A matching drop can only be consumed once");
-position = scene.SecondExit;
-drops.ClearRamp(aircraft, trailer, ref position, 3.6f, 20f);
-Check(position == scene.SecondExit - Vector3.right * 20f, "Identical cargo in another bay remains tracked");
-position = scene.Exit;
-drops.BeginDrop(aircraft, cargo, deploying);
-drops.ClearRamp(aircraft, trailer, ref position, trailer.height, 20f);
-Check(position == scene.Exit, "Exact height threshold");
-drops.BeginDrop(aircraft, cargo, deploying);
-drops.ClearRamp(aircraft, trailer, ref position, 3.6f, 0f);
-Check(position == scene.Exit, "Disabled clearance");
+var chimeraTrailer = (VehicleDefinition)RuntimeHelpers.GetUninitializedObject(typeof(VehicleDefinition));
+chimeraTrailer.jsonKey = "Aryx_MC260_R9SAMLauncher";
+chimeraTrailer.unitName = "R9 Stratolance SAM Launcher";
+var launchers = new List<UnitDefinition> { trailer, truck, chimeraTrailer };
+CargoPolicy.FilterVehicles(launchers, CargoPolicy.ParseDenylist("hypersonic,ballistic,nuclear"));
+Check(launchers.Count == 2 && ReferenceEquals(launchers[0], truck) && ReferenceEquals(launchers[1], chimeraTrailer),
+    "Offer the MSV and Chimera R9 launchers together");
+CargoPolicy.FilterVehicles(launchers, CargoPolicy.ParseDenylist(" , mSv,  ,radar ,"));
+Check(launchers.Count == 1 && ReferenceEquals(launchers[0], chimeraTrailer), "Allow the Chimera R9 without the MSV");
+var stockLaunchers = new List<UnitDefinition> { trailer, truck };
+CargoPolicy.FilterVehicles(stockLaunchers, Array.Empty<string>());
+Check(stockLaunchers.Count == 1 && ReferenceEquals(stockLaunchers[0], truck), "MSV R9 without the Chimera mod");
 
-var denied = CargoPolicy.ParseDenylist(" ,  hLt ,  ,radar ,");
-Check(!CargoPolicy.ShowVehicle(null, "HLT-HEL", "Both", denied), "Trimmed case-insensitive denylist");
-Check(CargoPolicy.ShowVehicle(null, "HLT-HEL", "Both", CargoPolicy.ParseDenylist("")), "Cleared denylist");
-
-Check(!CargoPolicy.ShowVehicle("Truck2-FC", "Fire Control", "HLT", Array.Empty<string>()), "MSV key");
-Check(!CargoPolicy.ShowVehicle("LaserTrailer1", "HLT-HEL", "MSV", Array.Empty<string>()), "HLT name");
-Check(!CargoPolicy.ShowVehicle(null, "Nuclear launcher", "Both", new[] { "nuclear" }), "Denylist");
-Check(CargoPolicy.ShowVehicle("Truck2-FC", "MSV Fire Control", "Both", Array.Empty<string>()), "Both");
+var hlt = (VehicleDefinition)RuntimeHelpers.GetUninitializedObject(typeof(VehicleDefinition));
+hlt.jsonKey = "LaserTrailer1";
+hlt.unitName = "HLT-HEL";
+var msv = (VehicleDefinition)RuntimeHelpers.GetUninitializedObject(typeof(VehicleDefinition));
+msv.jsonKey = "Truck2-FC";
+msv.unitName = "MSV Fire Control";
+var choices = new List<UnitDefinition> { hlt, msv, truck, trailer };
+CargoPolicy.FilterVehicles(choices, CargoPolicy.ParseDenylist(""));
+Check(choices.Count == 3 && ReferenceEquals(choices[0], hlt) && ReferenceEquals(choices[1], msv)
+    && ReferenceEquals(choices[2], truck), "Both vehicle families remain available");
+CargoPolicy.FilterVehicles(choices, CargoPolicy.ParseDenylist("hLt, R9"));
+Check(choices.Count == 1 && ReferenceEquals(choices[0], msv), "Case-insensitive name filters");
 
 static int PackHexhounds(CargoLimits limits)
 {
@@ -183,8 +181,14 @@ var chimera = new CargoLimits(new Vector3(4.8f, 3.4f, 13f), 60000f);
 var expanded = CargoPolicy.ExpandBay("Aryx_CargoPlane1", "Cargo Bay", chimera);
 Check(PackHexhounds(chimera) == 12, "Stock Chimera packing");
 Check(PackHexhounds(expanded) >= 16 && expanded.massLimit == 60000f, "Chimera Hexhound burst");
-trailer.height = 7.9f;
-Check(canFit(expanded, 0, trailer), "Chimera R9");
+chimeraTrailer.mass = 20000f;
+chimeraTrailer.width = 2.8f;
+chimeraTrailer.length = 5.8f;
+chimeraTrailer.height = 3f;
+var floor = new RectPacker(expanded.dimensions.x, expanded.dimensions.z);
+Check(canFit(expanded, 0, truck) && floor.Insert(truck.width, truck.length).HasValue
+    && canFit(expanded, truck.mass, chimeraTrailer) && floor.Insert(chimeraTrailer.width, chimeraTrailer.length).HasValue,
+    "Chimera can carry both R9 variants together");
 Check(!typeof(CargoPolicy).Assembly.GetReferencedAssemblies().Any(reference =>
     reference.Name == "com.nikkorap.blueprinter"), "Blueprinter must stay optional");
 int refreshes = 0;
@@ -206,7 +210,8 @@ using (BlueprinterIntegration.Subscribe(typeof(TestApi), Refresh))
 TestApi.SetState(TestApi.State.ApplyingOps);
 TestApi.SetState(TestApi.State.Ready);
 Check(refreshes == 3, "Remove handlers on unload");
-Console.WriteLine("Cargo inventory, policy, deployment and Blueprinter lifecycle checks passed.");
+PricingTests.Run();
+Console.WriteLine("Cargo inventory, policy, deployment, pricing and Blueprinter lifecycle checks passed.");
 
 /// <summary>Simulates the public loading lifecycle of Blueprinter 2.2.1.</summary>
 static class TestApi
@@ -225,9 +230,6 @@ static class TestApi
 /// <summary>Simulates scene state and counts server requests without a running Unity player.</summary>
 sealed class TestRamp : CargoDeployment.IRamp
 {
-    public readonly Vector3 Exit = new(10f, 2f, 8f);
-    public readonly Vector3 SecondExit = new(10f, 2f, 20f);
-    public CarriedUnit SecondBay;
     public bool Moving = true;
     public bool Loaded = true;
     public int Requests;
@@ -235,6 +237,4 @@ sealed class TestRamp : CargoDeployment.IRamp
     public bool IsMoving(CarriedUnit model) => Moving;
     public bool Exists(UnitCargo cargo) => Loaded;
     public void RequestDrop(UnitCargo cargo) => Requests++;
-    public Vector3? ExitDirection(CarriedUnit model, Vector3 position) =>
-        !Moving && position == (ReferenceEquals(model, SecondBay) ? SecondExit : Exit) ? Vector3.right : null;
 }
