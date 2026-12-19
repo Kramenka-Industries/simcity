@@ -9,7 +9,7 @@ namespace Simcity;
 
 /// <summary>Integrates aircraft cargo limits, vehicle selection and server deployment with Nuclear Option.</summary>
 [BepInDependency("com.nikkorap.blueprinter", BepInDependency.DependencyFlags.SoftDependency)]
-[BepInPlugin(PluginId, "SimcityCargo", "0.9.3")]
+[BepInPlugin(PluginId, "SimcityCargo", "0.9.4")]
 public sealed class SimcityPlugin : BaseUnityPlugin
 {
     private const string PluginId = "ki.simcity";
@@ -61,6 +61,8 @@ public sealed class SimcityPlugin : BaseUnityPlugin
             postfix: new HarmonyMethod(typeof(CargoPricing), nameof(CargoPricing.AdjustCurrentValue)));
         harmony.Patch(AccessTools.Method(typeof(GroundVehicle), nameof(GroundVehicle.DeployFromRamp)),
             postfix: new HarmonyMethod(typeof(SimcityPlugin), nameof(OnRampDeployment)));
+        harmony.Patch(AccessTools.Method(typeof(GroundVehicle), "OnStartClient"),
+            postfix: new HarmonyMethod(typeof(SimcityPlugin), nameof(OnClientVehicleSpawn)));
         harmony.Patch(AccessTools.Method(typeof(UnitCargo), nameof(UnitCargo.DeployNext)),
             postfix: new HarmonyMethod(typeof(SimcityPlugin), nameof(OnDeployNext)));
 
@@ -137,9 +139,33 @@ public sealed class SimcityPlugin : BaseUnityPlugin
     /// <summary>Starts temporary roof clearance for a server-side VL-49 ground drop.</summary>
     private static void OnRampDeployment(GroundVehicle __instance, Unit ownerUnit)
     {
-        if (ownerUnit is Aircraft aircraft && aircraft.IsServer &&
-            RampClearance.NeedsClearance(aircraft.definition.jsonKey, __instance.definition.jsonKey))
-            instance.StartCoroutine(RampClearance.ProtectExit(aircraft, __instance));
+        if (ownerUnit is Aircraft aircraft && aircraft.IsServer)
+            instance.ProtectRamp(aircraft, __instance);
+    }
+
+    /// <summary>Protects a remote pilot's locally simulated aircraft when its trailer appears on the ramp.</summary>
+    private static void OnClientVehicleSpawn(GroundVehicle __instance)
+    {
+        // DeployFromRamp runs only on the server. ClientCollisionDelay changes the root layer
+        // but leaves the child turret colliders active on the pilot's machine.
+        if (__instance.IsServer || !GameManager.IsLocalPlayer(__instance.Networkowner) ||
+            !GameManager.GetLocalAircraft(out var aircraft) || aircraft.radarAlt > 5f) return;
+        var separation = __instance.transform.position - aircraft.transform.position;
+        if (separation.sqrMagnitude <= aircraft.maxRadius * aircraft.maxRadius)
+            instance.ProtectRamp(aircraft, __instance);
+    }
+
+    /// <summary>Starts clearance immediately and reports missing collider pairs in the BepInEx log.</summary>
+    private void ProtectRamp(Aircraft aircraft, GroundVehicle trailer)
+    {
+        var key = trailer.definition.jsonKey;
+        if (!RampClearance.NeedsClearance(aircraft.definition.jsonKey, key)) return;
+        StartCoroutine(RampClearance.ProtectExit(aircraft, trailer, count =>
+        {
+            var message = $"VL-49 ramp {key}, server={aircraft.IsServer}, simplePhysics={aircraft.simplePhysics}, protected pairs={count}";
+            if (count == 0) Logger.LogWarning(message);
+            else Logger.LogInfo(message);
+        }));
     }
 
     /// <summary>Schedules the next server drop for a Chimera Hexhound burst.</summary>

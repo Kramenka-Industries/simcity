@@ -39,7 +39,7 @@ Install the .NET 10 SDK and [BepInEx 5](https://github.com/BepInEx/BepInEx/relea
 On Linux, the build checks Flatpak Steam first and native Steam second. Set `NUCLEAR_OPTION_GAME` to override the detected game directory.
 
 - `just build` compiles `bin/SimcityCargo.dll` with C# 14 targeting .NET Standard 2.1 and generates XML documentation in `bin/SimcityCargo.xml`.
-- `just test` builds the plugin and checks it against the installed game's numeric fit and floor packing methods. The Chimera test uses dimensions from its 1.2.6 prefab. Deployment tests use the game’s cargo storage and simulate ramp movement and server requests. Lifecycle tests simulate the Blueprinter 2.2.1 API without loading optional mods.
+- `just test` builds the plugin and checks it against the installed game's numeric fit and floor packing methods. The Chimera test uses dimensions from its 1.2.6 prefab. Deployment tests use the game’s cargo storage and simulate ramp movement and server requests. The ramp tests run the clearance coroutine with simulated aircraft parts and collision pairs in both physics modes. Lifecycle tests simulate the Blueprinter 2.2.1 API without loading optional mods.
 - `just install` copies the DLL to `BepInEx/plugins/`. It renames an existing `SimcityVL49Cargo.dll` in that folder to `SimcityVL49Cargo.dll.disabled` to prevent duplicate loading. For manual upgrades, move the old DLL out of the plugins folder. Restart the game after installation.
 
 Use `just inspect UnitCargo TryAddUnit` to inspect the game's loading checks. See the [inspector guide](tools/AssemblyInspector/README.md).

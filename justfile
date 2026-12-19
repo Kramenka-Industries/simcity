@@ -7,6 +7,7 @@ build:
 # Build the plugin and exercise it against the installed game's fit check.
 test:
     dotnet run --project tools/CargoTests/CargoTests.csproj
+    dotnet run --project tools/RampTests/RampTests.csproj
 
 # Copy the plugin into the selected game's BepInEx folder.
 install: build

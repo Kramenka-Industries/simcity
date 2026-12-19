@@ -14,8 +14,23 @@ internal static class RampClearance
     /// <summary>Identifies the overhead colliders on the VL-49 prefab.</summary>
     internal static bool IsRoof(string part) => part is "gearbox_R" or "tail";
 
-    /// <summary>Suppresses roof contacts until the trailer clears the aircraft, preserving existing collision exclusions.</summary>
-    internal static IEnumerator ProtectExit(Aircraft aircraft, GroundVehicle trailer)
+    /// <summary>Finds the active roof colliders in either aircraft physics mode.</summary>
+    private static IEnumerable<Collider> RoofColliders(Aircraft aircraft)
+    {
+        // AeroPart.CreateRB unparents each part in complex physics. The registry retains ownership.
+        foreach (var part in aircraft.GetAllParts())
+        {
+            if (part == null || part.IsDetached() || !IsRoof(part.name)) continue;
+            foreach (var collider in part.GetComponents<Collider>())
+                if (collider.enabled && !collider.isTrigger) yield return collider;
+        }
+    }
+
+    /// <summary>Suppresses new roof contacts until the trailer clears the aircraft or the iterator is disposed.</summary>
+    /// <param name="reportPairs">Receives the number of newly protected pairs before the first physics step.</param>
+    /// <param name="aircraft">VL-49 unloading the trailer.</param>
+    /// <param name="trailer">Spawned HLT trailer.</param>
+    internal static IEnumerator ProtectExit(Aircraft aircraft, GroundVehicle trailer, System.Action<int> reportPairs = null)
     {
         var pairs = new List<(Collider roof, Collider cargo)>();
         var cargoParts = trailer.GetComponentsInChildren<Collider>();
@@ -23,9 +38,8 @@ internal static class RampClearance
         {
             // DeployFromRamp activates the trailer while its front is still inside the bay.
             // Keep the floor and ramp solid so the trailer can slide down to the ground.
-            foreach (var roof in aircraft.GetComponentsInChildren<Collider>())
+            foreach (var roof in RoofColliders(aircraft))
             {
-                if (!roof.enabled || roof.isTrigger || !IsRoof(roof.name)) continue;
                 foreach (var cargo in cargoParts)
                 {
                     if (!cargo.enabled || cargo.isTrigger || Physics.GetIgnoreCollision(roof, cargo)) continue;
@@ -34,6 +48,7 @@ internal static class RampClearance
                 }
             }
 
+            reportPairs?.Invoke(pairs.Count);
             if (pairs.Count == 0) yield break;
             var step = new WaitForFixedUpdate();
             do
