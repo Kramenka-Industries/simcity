@@ -1,82 +1,97 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
 namespace Simcity;
 
-/// <summary>Prevents tall HLT trailers from catching on the VL-49 roof during ground deployment.</summary>
+/// <summary>Temporarily isolates a departing vehicle from the walls and ceiling of its carrier.</summary>
 internal static class RampClearance
 {
-    /// <summary>Identifies the two trailers that overlap the rear roof at the VL-49 ramp exit.</summary>
-    internal static bool NeedsClearance(string aircraft, string vehicle) =>
-        aircraft == "QuadVTOL1" && vehicle is "CRAMTrailer1" or "LaserTrailer1";
-
-    /// <summary>Identifies the overhead colliders on the VL-49 prefab.</summary>
-    internal static bool IsRoof(string part) => part is "gearbox_R" or "tail";
-
-    /// <summary>Finds the active roof colliders in either aircraft physics mode.</summary>
-    private static IEnumerable<Collider> RoofColliders(Aircraft aircraft)
+    /// <summary>Identifies solid parts along the path from the bay to the end of the ramp.</summary>
+    internal static bool ObstructsExit(string aircraft, string part) => aircraft switch
     {
-        // AeroPart.CreateRB unparents each part in complex physics. The registry retains ownership.
+        "QuadVTOL1" => part is "gearbox_R" or "tail" or "wall_RL" or "wall_RR",
+        "UtilityHelo1" => part is "UtilityHelo1" or "exhaust" or "tail" or "fuselage_L" or "fuselage_R"
+            or "fuselage_RL" or "fuselage_RR" or "fuselage_RRL" or "fuselage_RRR" or "sponson_L" or "sponson_R",
+        "CargoJet1" => part is "CargoJet1" or "tail" or "sponson_L" or "sponson_R" or "tailboom1_L" or "tailboom1_R",
+        "Aryx_CargoPlane1" => part is "Aryx_Cargo1_Fuselage_Top_Centre" or "Aryx_Cargo1_Fuselage_Top_Rear"
+            or "Aryx_Cargo1_Fuselage_Rear_Left" or "Aryx_Cargo1_Fuselage_Rear_Right"
+            or "Aryx_Cargo1_Fuselage_Ramp_Side_Left" or "Aryx_Cargo1_Fuselage_Ramp_Side_Right"
+            or "Aryx_Cargo1_Fuselage_Hip_Left" or "Aryx_Cargo1_Fuselage_Hip_Right"
+            or "Aryx_Cargo1_Fuselage_Rear_Tip" or "Aryx_Cargo1_Strake_Left" or "Aryx_Cargo1_Strake_Right",
+        _ => false
+    };
+
+    /// <summary>Collects the exit colliders in both simple and complex aircraft physics.</summary>
+    private static HashSet<Collider> ExitColliders(Aircraft aircraft, string key)
+    {
+        var exit = new HashSet<Collider>();
+        void Collect(Collider collider)
+        {
+            if (!collider.enabled || collider.isTrigger) return;
+            if (IsRamp(collider) || ObstructsExit(key, collider.name)) exit.Add(collider);
+        }
+
+        // AeroPart.CreateRB unparents parts in complex physics. The root can also carry its own collider.
+        foreach (var collider in aircraft.GetComponentsInChildren<Collider>()) Collect(collider);
         foreach (var part in aircraft.GetAllParts())
         {
-            if (part == null || part.IsDetached() || !IsRoof(part.name)) continue;
-            foreach (var collider in part.GetComponents<Collider>())
-                if (collider.enabled && !collider.isTrigger) yield return collider;
+            if (part == null || part.IsDetached()) continue;
+            foreach (var collider in part.GetComponents<Collider>()) Collect(collider);
         }
+        return exit;
     }
 
-    /// <summary>Suppresses new roof contacts until the trailer clears the aircraft or the iterator is disposed.</summary>
-    /// <param name="reportPairs">Receives the number of newly protected pairs before the first physics step.</param>
-    /// <param name="aircraft">VL-49 unloading the trailer.</param>
-    /// <param name="trailer">Spawned HLT trailer.</param>
-    internal static IEnumerator ProtectExit(Aircraft aircraft, GroundVehicle trailer, System.Action<int> reportPairs = null)
+    /// <summary>Identifies the load-bearing ramp used to measure clearance.</summary>
+    private static bool IsRamp(Collider collider) => collider.name is "ramp" or "Aryx_Cargo1_Ramp";
+
+    /// <summary>Suppresses contacts until the vehicle clears the exit or the coroutine is disposed.</summary>
+    internal static IEnumerator ProtectExit(Aircraft aircraft, GroundVehicle vehicle, Action<int> reportPairs)
     {
-        var pairs = new List<(Collider roof, Collider cargo)>();
-        var cargoParts = trailer.GetComponentsInChildren<Collider>();
+        var exit = ExitColliders(aircraft, aircraft.definition.jsonKey);
+        var cargo = vehicle.GetComponentsInChildren<Collider>();
+        var pairs = new List<(Collider obstacle, Collider body)>();
         try
         {
-            // DeployFromRamp activates the trailer while its front is still inside the bay.
-            // Keep the floor and ramp solid so the trailer can slide down to the ground.
-            foreach (var roof in RoofColliders(aircraft))
+            foreach (var obstacle in exit)
             {
-                foreach (var cargo in cargoParts)
+                if (IsRamp(obstacle)) continue;
+                foreach (var body in cargo)
                 {
-                    if (!cargo.enabled || cargo.isTrigger || Physics.GetIgnoreCollision(roof, cargo)) continue;
-                    Physics.IgnoreCollision(roof, cargo, true);
-                    pairs.Add((roof, cargo));
+                    if (!body.enabled || body.isTrigger || Physics.GetIgnoreCollision(obstacle, body)) continue;
+                    Physics.IgnoreCollision(obstacle, body, true);
+                    pairs.Add((obstacle, body));
                 }
             }
 
-            reportPairs?.Invoke(pairs.Count);
+            reportPairs(pairs.Count);
             if (pairs.Count == 0) yield break;
             var step = new WaitForFixedUpdate();
             do
             {
                 yield return step;
             }
-            while (aircraft != null && trailer != null && OverlapsRoof(pairs));
+            while (aircraft != null && vehicle != null && OverlapsExit(exit, cargo));
         }
         finally
         {
-            foreach (var (roof, cargo) in pairs)
-                if (roof != null && cargo != null) Physics.IgnoreCollision(roof, cargo, false);
+            foreach (var (obstacle, body) in pairs)
+                if (obstacle != null && body != null) Physics.IgnoreCollision(obstacle, body, false);
         }
     }
 
-    /// <summary>Checks the remaining overlap in world space as the aircraft and trailer move.</summary>
-    private static bool OverlapsRoof(List<(Collider roof, Collider cargo)> pairs)
+    /// <summary>Checks the moving exit and cargo bounds in world space.</summary>
+    private static bool OverlapsExit(HashSet<Collider> exit, Collider[] cargo)
     {
-        // The turret can drop below the gearbox before it reaches the lower tail.
-        Bounds? overhead = null;
-        Bounds? trailer = null;
-        foreach (var (roof, cargo) in pairs)
-        {
-            if (roof == null || cargo == null) continue;
-            overhead = Include(overhead, roof.bounds);
-            trailer = Include(trailer, cargo.bounds);
-        }
-        return overhead.HasValue && overhead.Value.Intersects(trailer.Value);
+        // Include the ramp so a short vehicle stays protected on its way to a lower tail section.
+        Bounds? opening = null;
+        foreach (var part in exit)
+            if (part != null && part.enabled) opening = Include(opening, part.bounds);
+        if (!opening.HasValue) return false;
+        foreach (var body in cargo)
+            if (body != null && body.enabled && !body.isTrigger && opening.Value.Intersects(body.bounds)) return true;
+        return false;
     }
 
     /// <summary>Expands a shared envelope to include another collider, starting with the first live part.</summary>

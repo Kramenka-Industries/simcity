@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace Simcity;
 
-/// <summary>Schedules Chimera Hexhound drops on the Unity main thread.</summary>
+/// <summary>Queues ground releases and schedules Chimera Hexhound drops on the Unity main thread.</summary>
 internal sealed class CargoDeployment
 {
     private const int HexhoundsPerVariant = 8;
@@ -21,6 +21,12 @@ internal sealed class CargoDeployment
         /// <summary>Returns whether the bay still exists in the scene.</summary>
         bool Exists(UnitCargo cargo);
 
+        /// <summary>Returns whether the ramp still needs to open before release.</summary>
+        bool WaitingForRamp(UnitCargo cargo);
+
+        /// <summary>Opens the local ramp and asks the server to release one vehicle.</summary>
+        void SendDrop(Aircraft aircraft, UnitCargo cargo, byte station, byte bay);
+
         /// <summary>Requests one drop from the server.</summary>
         void RequestDrop(UnitCargo cargo);
     }
@@ -35,6 +41,16 @@ internal sealed class CargoDeployment
         public bool Exists(UnitCargo cargo) => cargo != null;
 
         /// <inheritdoc/>
+        public bool WaitingForRamp(UnitCargo cargo) => cargo.TryGetCargoRamp(out var door) && door != null && !door.IsOpen();
+
+        /// <inheritdoc/>
+        public void SendDrop(Aircraft aircraft, UnitCargo cargo, byte station, byte bay)
+        {
+            cargo.SpringOpenBayDoors();
+            aircraft.CmdCargoDrop(station, bay);
+        }
+
+        /// <inheritdoc/>
         public void RequestDrop(UnitCargo cargo) => cargo.ServerCargoDrop();
     }
 
@@ -42,6 +58,26 @@ internal sealed class CargoDeployment
 
     /// <summary>Uses the live Unity ramp unless a scene adapter is supplied.</summary>
     public CargoDeployment(IRamp ramp = null) => this.ramp = ramp ?? new UnityRamp();
+
+    /// <summary>Queues a parked aircraft's release when the ramp is closed. Returns true to skip the open-only command.</summary>
+    public bool TryQueueGroundDrop(Aircraft aircraft, UnitCargo cargo, WeaponStation station, bool server, bool authority)
+    {
+        if (!aircraft.IsLanded() || !CargoPolicy.Supports(aircraft.definition.jsonKey) ||
+            cargo.GetAmmoLoaded() <= 0 || !ramp.WaitingForRamp(cargo)) return false;
+
+        // ServerCargoDrop owns the pending flag, waits for the doors and synchronizes DeployNext.
+        if (server)
+        {
+            ramp.RequestDrop(cargo);
+            return true;
+        }
+
+        if (!authority) return false;
+        int index = station.Weapons.FindIndex(weapon => ReferenceEquals(weapon, cargo));
+        if (index < 0 || index > byte.MaxValue) return false;
+        ramp.SendDrop(aircraft, cargo, station.Number, (byte)index);
+        return true;
+    }
 
     /// <summary>Returns a follow-up coroutine for a Hexhound burst, or null for a single drop.</summary>
     public IEnumerator BeginDrop(Aircraft aircraft, UnitCargo cargo, CarriedUnit departing)

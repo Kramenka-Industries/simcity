@@ -7,6 +7,27 @@ internal static class RampTests
 {
     public static void Run()
     {
+        var axle = new Bounds(new Vector3(0f, -1.36f, -2.93f), new Vector3(3f, 1.3f, 3f));
+        var skid = GroundRoll.SupportBounds(axle, 2.03f);
+        if (skid.min.z > -4.8f || skid.max.z < 1.5f || skid.size.x != axle.size.x ||
+            Math.Abs(skid.min.y + 2.03f) > 0.001f)
+            throw new Exception("HLT axle support must span both stabilizer rows at ground height");
+
+        // A half-metre lateral error should converge without a sideways jump.
+        foreach (float start in new[] { -0.5f, 0.5f })
+        {
+            float error = start, velocity = 0f;
+            for (int tick = 0; tick < 150; tick++)
+            {
+                var acceleration = GroundRoll.Correction(error, velocity);
+                if (Math.Abs(acceleration) > 2f) throw new Exception("Abrupt lateral acceleration");
+                velocity += acceleration * 0.02f;
+                error += velocity * 0.02f;
+            }
+            if (Math.Abs(error) > 0.02f || Math.Abs(velocity) > 0.03f)
+                throw new Exception("Lateral error failed to settle");
+        }
+
         // The full bay mount is 0.18 m above the floor. Ground deployment starts 1 m past the bay.
         var origin = new Vector3(0f, -4.366f + 0.18f + 2.03f, -1.244f + 1f - 6f - 1f);
         var roof = new Bounds(new Vector3(0f, 0.044f, -6.509f), new Vector3(4.79f, 1.167f, 6.9f));
@@ -21,7 +42,7 @@ internal static class RampTests
         {
             var turret = new Bounds(origin + center, size);
             if (!roof.Intersects(turret)) throw new Exception("Invalid ramp fixture for " + key);
-            if (!RampClearance.NeedsClearance("QuadVTOL1", key) || !RampClearance.IsRoof("gearbox_R"))
+            if (!RampClearance.ObstructsExit("QuadVTOL1", "gearbox_R"))
                 failures.Add(key);
             // Sweep across the seam and clear the tail at the native ground deployment speed.
             for (int tick = 0; tick < 60; tick++)
@@ -31,12 +52,13 @@ internal static class RampTests
             }
             turret.center -= Vector3.forward * 3f;
             if (overhead.Intersects(turret)) throw new Exception("Trailer should be clear for " + key);
-            if (RampClearance.NeedsClearance("CargoJet1", key)) throw new Exception("Unexpected C-75 change");
         }
-        if (!RampClearance.IsRoof("tail") || RampClearance.IsRoof("floor") || RampClearance.IsRoof("ramp"))
-            throw new Exception("Only overhead parts should be bypassed");
-        if (RampClearance.NeedsClearance("QuadVTOL1", "Truck2-RSAM"))
-            throw new Exception("Unexpected MSV ramp change");
+        // Truck2-CRAM enables a 3.62 m wide deployment box at the start of the ground roll.
+        var truck = new Bounds(origin + new Vector3(0f, -1.11f, -0.505f), new Vector3(3.62f, 0.96f, 8.11f));
+        var wall = new Bounds(new Vector3(-2.637f, -2.517f, -7.741f), new Vector3(2.08f, 3.802f, 9.414f));
+        if (!truck.Intersects(wall) || !RampClearance.ObstructsExit("QuadVTOL1", "wall_RL"))
+            throw new Exception("MSV CRAM deployment box at VL-49 sidewall");
+        if (RampClearance.ObstructsExit("Unknown", "tail")) throw new Exception("Unknown aircraft");
         if (failures.Count != 0) throw new Exception("Active VL-49 roof contacts at spawn: " + string.Join(", ", failures));
     }
 }

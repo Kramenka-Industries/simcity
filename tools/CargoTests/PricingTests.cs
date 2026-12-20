@@ -63,9 +63,9 @@ internal static class PricingTests
             vehicle.jsonKey = key;
             vehicle.unitName = name;
             var options = new List<UnitDefinition> { vehicle, other };
-            CargoPolicy.FilterVehicles(options, denied);
+            CargoPolicy.FilterVehicles(options, denied, key.StartsWith("HLT") ? "HLT" : "MSV");
             Check(options.Count == 1 && ReferenceEquals(options[0], vehicle), key + " visibility");
-            CargoPolicy.FilterVehicles(options, new[] { "Launcher" });
+            CargoPolicy.FilterVehicles(options, new[] { "Launcher" }, "Both");
             Check(options.Count == 0, key + " custom denylist");
 
             var price = info.costPerRound;

@@ -11,9 +11,13 @@ A BepInEx 5 plugin for Nuclear Option 0.35.2. Select the aircraft's cargo mount 
 
 The mod keeps higher limits supplied by aircraft mods. It raises the full VL-49 and C-75 bays and the Chimera cargo bays to at least 7.9 m of clearance. The game checks fixed vehicle heights even when launchers are stowed. This accommodates HLT-CRAM and HLT-HEL. Other cargo can use the extra clearance too. The Ibis full bay gains enough width and height for LCV25 AA and AT.
 
-Both factions can load HLT and MSV vehicles. **Manage Cargo** offers the mobile **MSV R9 Stratolance Launcher** and, with the MC-260 mod installed, the stationary **R9 Stratolance SAM Launcher**. The stock R9 trailer stays hidden. Replace it in saved loadouts before deploying.
+Both factions can use the selected vehicle family. The default is HLT, with the MSV R9 as the only MSV exception. **Manage Cargo** offers the mobile **MSV R9 Stratolance Launcher** and, with the MC-260 mod installed, the stationary **R9 Stratolance SAM Launcher**. The stock R9 trailer stays hidden. Replace it in saved loadouts before deploying.
 
-All vehicles use the game's ramp exit position. When unloading HLT-CRAM or HLT-HEL on the ground, SimcityCargo temporarily disables contact between the trailer and the VL-49’s rear roof and tail. The ramp and floor still support the trailer. No extra spawn offset is applied.
+On a parked aircraft, press cargo release once to queue a vehicle. The server waits for the ramp to open before unloading. Airborne releases keep the game's normal controls.
+
+A single vehicle unloaded from a parked aircraft follows the ramp centreline. Multiple vehicles retain the game's sideways spread to leave room for later drops. HLT-CRAM and HLT-HEL get temporary support under the front of the trailer while settling on the ground.
+
+All vehicles use the game's ramp exit position. During ground unloading on the four supported aircraft, SimcityCargo temporarily disables contact between the departing vehicle and the walls, roof and tail along its exit path. The ramp and floor still support the vehicle. No extra spawn offset is applied.
 
 HLT and MSV tactical ballistic missile (TBM) launchers cost **$35 million each** for conventional variants and **$90 million each** for nuclear variants. These prices are fixed. Returning an aircraft refunds only the cargo still aboard.
 
@@ -29,7 +33,8 @@ Blueprinter is optional for the base game. When present, SimcityCargo reads its 
 
 In `BepInEx/config/ki.simcity.cfg`, the following preferences apply to the cargo selector. Saved loadouts keep their vehicles. When BepInEx updates a setting, filters take effect on the next selector refresh.
 
-- The plugin ignores legacy `VehicleSet`, `TallCargoHeightThreshold` and `TallCargoClearanceDistance` settings.
+- Under `[Cargo]`, set `VehicleSet` to `HLT` (default), `MSV` or `Both`. The MSV R9 passes all three family filters. Name filters and bay limits still apply.
+- The plugin ignores legacy `TallCargoHeightThreshold` and `TallCargoClearanceDistance` settings.
 - Under `[Cargo]`, `VehicleNameDenylist` hides vehicle names containing any comma-separated term, ignoring case. The default is `hypersonic,ballistic,nuclear`. The four TBM launchers ignore the terms `ballistic` and `nuclear`. Other matching terms still hide them.
 
 ## Build and install

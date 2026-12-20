@@ -75,12 +75,26 @@ internal static class CargoPolicy
     public static string[] ParseDenylist(string value) =>
         (value ?? "").Split(',').Select(word => word.Trim()).Where(word => word.Length > 0).ToArray();
 
-    /// <summary>Removes the stock R9 trailer and vehicles excluded by name from the selector.</summary>
-    public static void FilterVehicles(List<UnitDefinition> choices, string[] denied)
+    /// <summary>Filters the selector by logistics family and name without changing saved loadouts.</summary>
+    public static void FilterVehicles(List<UnitDefinition> choices, string[] denied, string family)
     {
-        // Only the stock R9 trailer has the 7.9 m height that caused deployment problems.
         choices.RemoveAll(item => item is VehicleDefinition &&
-            (item.jsonKey == R9Trailer || IsDenied(item, denied)));
+            (item.jsonKey == R9Trailer || !MatchesFamily(item, family) || IsDenied(item, denied)));
+    }
+
+    /// <summary>Allows the mobile R9 in every family because the stock trailer is hidden.</summary>
+    private static bool MatchesFamily(UnitDefinition item, string family)
+    {
+        var key = item.jsonKey ?? "";
+        if (key == "Truck2-RSAM") return true;
+        var name = item.unitName ?? "";
+        return family switch
+        {
+            "HLT" => !key.StartsWith("Truck2-", IgnoreCase) && !name.StartsWith("MSV", IgnoreCase),
+            "MSV" => key is not ("CRAMTrailer1" or "LaserTrailer1") &&
+                !key.StartsWith("HLT-", IgnoreCase) && !name.StartsWith("HLT", IgnoreCase),
+            _ => true
+        };
     }
 
     /// <summary>Returns whether the vehicle name contains a denylist term, ignoring case.</summary>

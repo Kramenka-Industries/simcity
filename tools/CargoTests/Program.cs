@@ -98,6 +98,39 @@ foreach (var (key, bay, stock, expected) in new[] {
         Check(limits.dimensions.Equals(original.dimensions), "Unexpected resize " + key);
 }
 
+// Each attempt starts after the VL-49 ramp has fully closed again.
+var parked = (Aircraft)RuntimeHelpers.GetUninitializedObject(typeof(Aircraft));
+parked.weaponStations = new();
+var parkedDefinition = (AircraftDefinition)RuntimeHelpers.GetUninitializedObject(typeof(AircraftDefinition));
+((Unit)parked).definition = parkedDefinition;
+parkedDefinition.jsonKey = "QuadVTOL1";
+var station = new WeaponStation(parked, true, false, false, false);
+var bayCargo = (UnitCargo)RuntimeHelpers.GetUninitializedObject(typeof(UnitCargo));
+bayCargo.ammo = 1;
+station.Weapons.Add(bayCargo);
+var closed = new TestRamp { Closed = true };
+var release = new CargoDeployment(closed);
+for (int press = 1; press <= 2; press++)
+{
+    bool queued = release.TryQueueGroundDrop(parked, bayCargo, station, server: true, authority: false);
+    Check(queued && closed.Requests == press, "Closed ramp consumed release press " + press);
+    closed.Closed = false;
+    Check(!release.TryQueueGroundDrop(parked, bayCargo, station, true, true), "Open ramp uses native release");
+    Check(bayCargo.ammo == 1, "Only the game may debit cargo");
+    closed.Closed = true;
+}
+
+Check(!release.TryQueueGroundDrop(parked, bayCargo, station, false, false), "No remote authority");
+station.Number = 3;
+station.Weapons.Insert(0, null);
+Check(release.TryQueueGroundDrop(parked, bayCargo, station, false, true) && closed.Sent == (3, 1),
+    "Pilot requests the correct server station and bay");
+parked.radarAlt = 10f;
+Check(!release.TryQueueGroundDrop(parked, bayCargo, station, true, true), "Airdrop keeps native door behavior");
+parked.radarAlt = 0f;
+bayCargo.ammo = 0;
+Check(!release.TryQueueGroundDrop(parked, bayCargo, station, true, true) && closed.Requests == 2, "No empty drops");
+
 var manifest = Enumerable.Range(0, 16).Select(i =>
 {
     var unit = (VehicleDefinition)RuntimeHelpers.GetUninitializedObject(typeof(VehicleDefinition));
@@ -113,6 +146,17 @@ var cargo = (UnitCargo)RuntimeHelpers.GetUninitializedObject(typeof(UnitCargo));
 cargo.SetLimits(default, null);
 cargo.GetCargoDefinitions().AddRange(manifest);
 cargo.ammo = manifest.Length - 1;
+// The carried model is already absent from the ammo count when the native ground roll begins.
+parked.weaponStations.Add(station);
+bayCargo.SetLimits(default, null);
+bayCargo.GetCargoDefinitions().Add(truck);
+Check(ReferenceEquals(GroundRoll.SingleLoad(parked), bayCargo), "Single vehicle follows the centreline");
+station.Weapons.Add(cargo);
+Check(GroundRoll.SingleLoad(parked) is null, "Split bays retain unloading spread");
+station.Weapons.RemoveAt(station.Weapons.Count - 1);
+bayCargo.GetCargoDefinitions().Add(trailer);
+Check(GroundRoll.SingleLoad(parked) is null, "Last vehicle in a convoy retains spread");
+
 var deploying = (CarriedUnit)RuntimeHelpers.GetUninitializedObject(typeof(CarriedUnit));
 var scene = new TestRamp();
 var drops = new CargoDeployment(scene);
@@ -146,13 +190,13 @@ var chimeraTrailer = (VehicleDefinition)RuntimeHelpers.GetUninitializedObject(ty
 chimeraTrailer.jsonKey = "Aryx_MC260_R9SAMLauncher";
 chimeraTrailer.unitName = "R9 Stratolance SAM Launcher";
 var launchers = new List<UnitDefinition> { trailer, truck, chimeraTrailer };
-CargoPolicy.FilterVehicles(launchers, CargoPolicy.ParseDenylist("hypersonic,ballistic,nuclear"));
+CargoPolicy.FilterVehicles(launchers, CargoPolicy.ParseDenylist("hypersonic,ballistic,nuclear"), "HLT");
 Check(launchers.Count == 2 && ReferenceEquals(launchers[0], truck) && ReferenceEquals(launchers[1], chimeraTrailer),
     "Offer the MSV and Chimera R9 launchers together");
-CargoPolicy.FilterVehicles(launchers, CargoPolicy.ParseDenylist(" , mSv,  ,radar ,"));
+CargoPolicy.FilterVehicles(launchers, CargoPolicy.ParseDenylist(" , mSv,  ,radar ,"), "HLT");
 Check(launchers.Count == 1 && ReferenceEquals(launchers[0], chimeraTrailer), "Allow the Chimera R9 without the MSV");
 var stockLaunchers = new List<UnitDefinition> { trailer, truck };
-CargoPolicy.FilterVehicles(stockLaunchers, Array.Empty<string>());
+CargoPolicy.FilterVehicles(stockLaunchers, Array.Empty<string>(), "HLT");
 Check(stockLaunchers.Count == 1 && ReferenceEquals(stockLaunchers[0], truck), "MSV R9 without the Chimera mod");
 
 var hlt = (VehicleDefinition)RuntimeHelpers.GetUninitializedObject(typeof(VehicleDefinition));
@@ -161,11 +205,26 @@ hlt.unitName = "HLT-HEL";
 var msv = (VehicleDefinition)RuntimeHelpers.GetUninitializedObject(typeof(VehicleDefinition));
 msv.jsonKey = "Truck2-FC";
 msv.unitName = "MSV Fire Control";
+var mobileCram = (VehicleDefinition)RuntimeHelpers.GetUninitializedObject(typeof(VehicleDefinition));
+mobileCram.jsonKey = "Truck2-CRAM";
+mobileCram.unitName = "MSV CRAM";
+var fixedCram = (VehicleDefinition)RuntimeHelpers.GetUninitializedObject(typeof(VehicleDefinition));
+fixedCram.jsonKey = "CRAMTrailer1";
+fixedCram.unitName = "HLT-CRAM";
+foreach (var family in new[] { "HLT", "MSV", "Both" })
+{
+    var vehicles = new List<UnitDefinition> { hlt, msv, truck, trailer, chimeraTrailer, fixedCram, mobileCram };
+    CargoPolicy.FilterVehicles(vehicles, Array.Empty<string>(), family);
+    bool Has(UnitDefinition unit) => vehicles.Any(v => ReferenceEquals(v, unit));
+    Check(Has(hlt) == (family != "MSV") && Has(msv) == (family != "HLT"), family + " logistics filter");
+    Check(Has(fixedCram) == (family != "MSV") && Has(mobileCram) == (family != "HLT"), family + " CRAM filter");
+    Check(Has(truck) && Has(chimeraTrailer) && !Has(trailer), family + " R9 options");
+}
 var choices = new List<UnitDefinition> { hlt, msv, truck, trailer };
-CargoPolicy.FilterVehicles(choices, CargoPolicy.ParseDenylist(""));
+CargoPolicy.FilterVehicles(choices, Array.Empty<string>(), "Both");
 Check(choices.Count == 3 && ReferenceEquals(choices[0], hlt) && ReferenceEquals(choices[1], msv)
     && ReferenceEquals(choices[2], truck), "Both vehicle families remain available");
-CargoPolicy.FilterVehicles(choices, CargoPolicy.ParseDenylist("hLt, R9"));
+CargoPolicy.FilterVehicles(choices, CargoPolicy.ParseDenylist("hLt, R9"), "Both");
 Check(choices.Count == 1 && ReferenceEquals(choices[0], msv), "Case-insensitive name filters");
 
 static int PackHexhounds(CargoLimits limits)
@@ -232,9 +291,13 @@ static class TestApi
 sealed class TestRamp : CargoDeployment.IRamp
 {
     public bool Moving = true;
+    public bool Closed;
     public bool Loaded = true;
     public int Requests;
 
+    public (byte station, byte bay) Sent;
+    public bool WaitingForRamp(UnitCargo cargo) => Closed;
+    public void SendDrop(Aircraft aircraft, UnitCargo cargo, byte station, byte bay) => Sent = (station, bay);
     public bool IsMoving(CarriedUnit model) => Moving;
     public bool Exists(UnitCargo cargo) => Loaded;
     public void RequestDrop(UnitCargo cargo) => Requests++;

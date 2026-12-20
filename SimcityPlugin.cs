@@ -9,7 +9,7 @@ namespace Simcity;
 
 /// <summary>Integrates aircraft cargo limits, vehicle selection and server deployment with Nuclear Option.</summary>
 [BepInDependency("com.nikkorap.blueprinter", BepInDependency.DependencyFlags.SoftDependency)]
-[BepInPlugin(PluginId, "SimcityCargo", "0.9.4")]
+[BepInPlugin(PluginId, "SimcityCargo", "0.9.7")]
 public sealed class SimcityPlugin : BaseUnityPlugin
 {
     private const string PluginId = "ki.simcity";
@@ -19,6 +19,7 @@ public sealed class SimcityPlugin : BaseUnityPlugin
     private readonly CargoDeployment deployment = new();
     private Harmony harmony;
     private BlueprinterIntegration blueprinter;
+    private ConfigEntry<string> vehicleSet;
     private ConfigEntry<string> denylist;
     private string[] denied;
     private readonly HashSet<CargoLimits> supportedBays = new();
@@ -34,6 +35,9 @@ public sealed class SimcityPlugin : BaseUnityPlugin
     /// <summary>Reads the cargo settings and subscribes to denylist updates.</summary>
     private void BindSettings()
     {
+        vehicleSet = Config.Bind("Cargo", "VehicleSet", "HLT",
+            new ConfigDescription("Logistics family in Manage Cargo. The MSV R9 is available in all three modes.",
+                new AcceptableValueList<string>("HLT", "MSV", "Both")));
         denylist = Config.Bind("Cargo", "VehicleNameDenylist", "hypersonic,ballistic,nuclear",
             "Comma-separated words to hide in the cargo selector, ignoring case.");
         denied = CargoPolicy.ParseDenylist(denylist.Value);
@@ -63,6 +67,8 @@ public sealed class SimcityPlugin : BaseUnityPlugin
             postfix: new HarmonyMethod(typeof(SimcityPlugin), nameof(OnRampDeployment)));
         harmony.Patch(AccessTools.Method(typeof(GroundVehicle), "OnStartClient"),
             postfix: new HarmonyMethod(typeof(SimcityPlugin), nameof(OnClientVehicleSpawn)));
+        harmony.Patch(AccessTools.Method(typeof(UnitCargo), nameof(UnitCargo.Fire)),
+            prefix: new HarmonyMethod(typeof(SimcityPlugin), nameof(OnCargoFire)));
         harmony.Patch(AccessTools.Method(typeof(UnitCargo), nameof(UnitCargo.DeployNext)),
             postfix: new HarmonyMethod(typeof(SimcityPlugin), nameof(OnDeployNext)));
 
@@ -133,17 +139,31 @@ public sealed class SimcityPlugin : BaseUnityPlugin
     {
         if (!instance.supportedBays.Contains(cargo)) return;
         // Filtering the picker alone preserves saved and remote loadouts.
-        CargoPolicy.FilterVehicles(outList, instance.denied);
+        CargoPolicy.FilterVehicles(outList, instance.denied, instance.vehicleSet.Value);
     }
 
-    /// <summary>Starts temporary roof clearance for a server-side VL-49 ground drop.</summary>
+    /// <summary>Queues the local pilot's first ground release while leaving open ramps and airborne drops to the game.</summary>
+    private static bool OnCargoFire(UnitCargo __instance, Unit owner, WeaponStation weaponStation,
+        CarriedUnit ___currentlyDeployingUnit, bool ___serverDropPending)
+    {
+        if (owner is not Aircraft aircraft || !GameManager.IsLocalAircraft(aircraft)) return true;
+        if (___serverDropPending || (___currentlyDeployingUnit != null && ___currentlyDeployingUnit.gameObject.activeSelf))
+            return true;
+        if (!instance.deployment.TryQueueGroundDrop(aircraft, __instance, weaponStation, aircraft.IsServer, aircraft.HasAuthority))
+            return true;
+
+        instance.Logger.LogInfo($"{aircraft.definition.jsonKey} queued ground release, station={weaponStation.Number}");
+        return false;
+    }
+
+    /// <summary>Starts clearance for ground vehicles leaving a supported cargo bay.</summary>
     private static void OnRampDeployment(GroundVehicle __instance, Unit ownerUnit)
     {
         if (ownerUnit is Aircraft aircraft && aircraft.IsServer)
             instance.ProtectRamp(aircraft, __instance);
     }
 
-    /// <summary>Protects a remote pilot's locally simulated aircraft when its trailer appears on the ramp.</summary>
+    /// <summary>Protects a remote pilot's locally simulated aircraft when its vehicle appears on the ramp.</summary>
     private static void OnClientVehicleSpawn(GroundVehicle __instance)
     {
         // DeployFromRamp runs only on the server. ClientCollisionDelay changes the root layer
@@ -156,13 +176,14 @@ public sealed class SimcityPlugin : BaseUnityPlugin
     }
 
     /// <summary>Starts clearance immediately and reports missing collider pairs in the BepInEx log.</summary>
-    private void ProtectRamp(Aircraft aircraft, GroundVehicle trailer)
+    private void ProtectRamp(Aircraft aircraft, GroundVehicle vehicle)
     {
-        var key = trailer.definition.jsonKey;
-        if (!RampClearance.NeedsClearance(aircraft.definition.jsonKey, key)) return;
-        StartCoroutine(RampClearance.ProtectExit(aircraft, trailer, count =>
+        var carrier = aircraft.definition.jsonKey;
+        if (!CargoPolicy.Supports(carrier)) return;
+        if (aircraft.IsServer) GroundRoll.Begin(this, aircraft, vehicle);
+        StartCoroutine(RampClearance.ProtectExit(aircraft, vehicle, count =>
         {
-            var message = $"VL-49 ramp {key}, server={aircraft.IsServer}, simplePhysics={aircraft.simplePhysics}, protected pairs={count}";
+            var message = $"{carrier} ramp {vehicle.definition.jsonKey}, server={aircraft.IsServer}, simplePhysics={aircraft.simplePhysics}, protected pairs={count}";
             if (count == 0) Logger.LogWarning(message);
             else Logger.LogInfo(message);
         }));
@@ -173,6 +194,7 @@ public sealed class SimcityPlugin : BaseUnityPlugin
     {
         var aircraft = __instance.GetAircraft();
         if (aircraft == null || !aircraft.IsServer || ___currentlyDeployingUnit == null) return;
+        instance.Logger.LogInfo($"{aircraft.definition.jsonKey} deploying {___currentlyDeployingUnit.GetDefinition().jsonKey}, remaining={__instance.GetAmmoLoaded()}");
         var next = instance.deployment.BeginDrop(aircraft, __instance, ___currentlyDeployingUnit);
         if (next != null) instance.StartCoroutine(next);
     }
