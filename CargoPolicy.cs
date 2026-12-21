@@ -47,7 +47,9 @@ internal static class CargoPolicy
     public static void IgnoreCargoSupply(ref bool __0)
     {
         // The editor must preserve the mission author's choice when saving a mission.
-        if (GameManager.gameState != GameState.Editor) __0 = true;
+        if (GameManager.gameState == GameState.Editor) return;
+        CargoLog.Trace?.Invoke($"Ignore cargo supply requested={__0}, applied=True");
+        __0 = true;
     }
 
     /// <summary>Returns whether the aircraft key has cargo rules.</summary>
@@ -78,8 +80,14 @@ internal static class CargoPolicy
     /// <summary>Filters the selector by logistics family and name without changing saved loadouts.</summary>
     public static void FilterVehicles(List<UnitDefinition> choices, string[] denied, string family)
     {
-        choices.RemoveAll(item => item is VehicleDefinition &&
-            (item.jsonKey == R9Trailer || !MatchesFamily(item, family) || IsDenied(item, denied)));
+        choices.RemoveAll(item =>
+        {
+            if (item is not VehicleDefinition) return false;
+            string reason = item.jsonKey == R9Trailer ? "stock R9 trailer" :
+                !MatchesFamily(item, family) ? "family" : IsDenied(item, denied) ? "denylist" : null;
+            CargoLog.Trace?.Invoke($"Selector {item.jsonKey} ({item.unitName}) {reason ?? "visible"}");
+            return reason != null;
+        });
     }
 
     /// <summary>Allows the mobile R9 in every family because the stock trailer is hidden.</summary>

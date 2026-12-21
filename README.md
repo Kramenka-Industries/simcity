@@ -13,7 +13,7 @@ The mod keeps higher limits supplied by aircraft mods. It raises the full VL-49 
 
 Both factions can use the selected vehicle family. The default is HLT, with the MSV R9 as the only MSV exception. **Manage Cargo** offers the mobile **MSV R9 Stratolance Launcher** and, with the MC-260 mod installed, the stationary **R9 Stratolance SAM Launcher**. The stock R9 trailer stays hidden. Replace it in saved loadouts before deploying.
 
-On a parked aircraft, press cargo release once to queue a vehicle. The server waits for the ramp to open before unloading. Airborne releases keep the game's normal controls.
+At 5 m radar altitude or lower, press cargo release once to queue a vehicle, even while rolling. The server waits for the ramp to open before unloading. Above 5 m, releases keep the game's normal controls.
 
 A single vehicle unloaded from a parked aircraft follows the ramp centreline. Multiple vehicles retain the game's sideways spread to leave room for later drops. HLT-CRAM and HLT-HEL get temporary support under the front of the trailer while settling on the ground.
 
@@ -36,6 +36,26 @@ In `BepInEx/config/ki.simcity.cfg`, the following preferences apply to the cargo
 - Under `[Cargo]`, set `VehicleSet` to `HLT` (default), `MSV` or `Both`. The MSV R9 passes all three family filters. Name filters and bay limits still apply.
 - The plugin ignores legacy `TallCargoHeightThreshold` and `TallCargoClearanceDistance` settings.
 - Under `[Cargo]`, `VehicleNameDenylist` hides vehicle names containing any comma-separated term, ignoring case. The default is `hypersonic,ballistic,nuclear`. The four TBM launchers ignore the terms `ballistic` and `nuclear`. Other matching terms still hide them.
+
+## Logging
+
+Choose **Logging → Verbosity** in the SimcityCargo configuration manager, or edit `BepInEx/config/ki.simcity.cfg` before starting the game. In-game changes apply immediately. Each level includes the levels above it.
+
+| Level | Additional events |
+| --- | --- |
+| `Errors` | Plugin errors |
+| `Warnings` | Missing collision protection, integration failures and rearm mismatches |
+| `Info` (default) | Startup settings and confirmed deployments |
+| `Debug` | Configuration changes, bay limits, selector totals, release requests, collision protection, guidance and trailer support |
+| `Trace` | Per-vehicle selection decisions, pricing, inventory, release routing and trailer motion during support |
+
+Debug and Trace use SimcityCargo's BepInEx Info channel, so the standard file logger can capture them without enabling global debug output. The plugin timestamps informational and detailed events in UTC. Trace samples supported trailers once per game second and when suspension resumes. Switch back to Info after reproducing a problem to limit log size.
+
+## Troubleshooting multiplayer
+
+Set both client and server to `Debug` or `Trace`. Filter both copies of `BepInEx/LogOutput.log` for `SimcityCargo`. Match the aircraft ID (for example, `QuadVTOL1#42`) across the pilot and server logs. The pilot records `release requested`. The server records `release received` with the bay state. A pending request or a vehicle still moving down the ramp prevents another drop. Look for `deploying` to confirm the cargo count changed and `protected pairs` to confirm collision protection started.
+
+A `Rearm station mismatch` warning identifies the affected unit, the rearmer, and the received and local weapon station counts. Compare the server and client aircraft definitions and mod versions. SimcityCargo leaves the rearm message unchanged.
 
 ## Build and install
 

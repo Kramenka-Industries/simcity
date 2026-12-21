@@ -59,22 +59,39 @@ internal sealed class CargoDeployment
     /// <summary>Uses the live Unity ramp unless a scene adapter is supplied.</summary>
     public CargoDeployment(IRamp ramp = null) => this.ramp = ramp ?? new UnityRamp();
 
-    /// <summary>Queues a parked aircraft's release when the ramp is closed. Returns true to skip the open-only command.</summary>
+    /// <summary>Queues a ground release when the ramp is closed. Returns true to skip the open-only command.</summary>
     public bool TryQueueGroundDrop(Aircraft aircraft, UnitCargo cargo, WeaponStation station, bool server, bool authority)
     {
-        if (!aircraft.IsLanded() || !CargoPolicy.Supports(aircraft.definition.jsonKey) ||
-            cargo.GetAmmoLoaded() <= 0 || !ramp.WaitingForRamp(cargo)) return false;
+        // CarriedUnit.Deploy uses radar height alone. IsLanded drops out at 2.5 m/s even on the runway.
+        if (!CargoPolicy.Supports(aircraft.definition.jsonKey)) return false;
+        string nativeReason = aircraft.radarAlt > 5f ? "airdrop" : cargo.GetAmmoLoaded() <= 0 ? "empty bay" :
+            !ramp.WaitingForRamp(cargo) ? "ramp open or absent" : null;
+        if (nativeReason != null)
+        {
+            CargoLog.Trace?.Invoke($"{CargoDiagnostics.UnitLabel(aircraft)} native release, {nativeReason}");
+            return false;
+        }
 
         // ServerCargoDrop owns the pending flag, waits for the doors and synchronizes DeployNext.
         if (server)
         {
+            CargoLog.Debug?.Invoke($"{CargoDiagnostics.UnitLabel(aircraft)} queued ground release locally, station={station.Number}");
             ramp.RequestDrop(cargo);
             return true;
         }
 
-        if (!authority) return false;
+        if (!authority)
+        {
+            CargoLog.Debug?.Invoke($"{CargoDiagnostics.UnitLabel(aircraft)} no local authority for release");
+            return false;
+        }
         int index = station.Weapons.FindIndex(weapon => ReferenceEquals(weapon, cargo));
-        if (index < 0 || index > byte.MaxValue) return false;
+        if (index < 0 || index > byte.MaxValue)
+        {
+            CargoLog.Warning?.Invoke($"{CargoDiagnostics.UnitLabel(aircraft)} invalid bay index={index}, station={station.Number}");
+            return false;
+        }
+        CargoLog.Debug?.Invoke($"{CargoDiagnostics.UnitLabel(aircraft)} sending ground release, station={station.Number}, bay={index}");
         ramp.SendDrop(aircraft, cargo, station.Number, (byte)index);
         return true;
     }
@@ -111,16 +128,19 @@ internal sealed class CargoDeployment
     /// <summary>Waits for the interval and ramp clearance, then requests one server drop unless the load changed.</summary>
     private IEnumerator DropNextHexhound(UnitCargo cargo, CarriedUnit departing, int remaining)
     {
+        CargoLog.Debug?.Invoke($"Hexhound burst waiting for ramp, remaining={remaining}");
         yield return new WaitForSeconds(BurstIntervalSeconds);
         // ServerCargoDrop ignores requests while the previous model is on the ramp.
         while (ramp.Exists(cargo) && cargo.GetAmmoLoaded() == remaining)
         {
             if (!ramp.IsMoving(departing))
             {
+                CargoLog.Debug?.Invoke($"Hexhound burst requesting next vehicle, remaining={remaining}");
                 ramp.RequestDrop(cargo);
                 yield break;
             }
             yield return null;
         }
+        CargoLog.Debug?.Invoke("Hexhound burst stopped, bay removed or load changed");
     }
 }

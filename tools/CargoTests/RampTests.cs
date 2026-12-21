@@ -8,10 +8,14 @@ internal static class RampTests
     public static void Run()
     {
         var axle = new Bounds(new Vector3(0f, -1.36f, -2.93f), new Vector3(3f, 1.3f, 3f));
-        var skid = GroundRoll.SupportBounds(axle, 2.03f);
-        if (skid.min.z > -4.8f || skid.max.z < 1.5f || skid.size.x != axle.size.x ||
-            Math.Abs(skid.min.y + 2.03f) > 0.001f)
-            throw new Exception("HLT axle support must span both stabilizer rows at ground height");
+        var (rear, front) = GroundRoll.SupportBounds(axle, 2.03f);
+        if (rear.min.z > -4.8f || rear.max.z < -4.8f || front.min.z > 1.5f || front.max.z < 1.5f)
+            throw new Exception("HLT supports must cover both stabilizer rows");
+        if (rear.max.z >= 0f || front.min.z <= 0f)
+            throw new Exception("CRAM and HEL suspension rays hit the trailer support before the ground");
+        foreach (var skid in new[] { rear, front })
+            if (skid.size.x != axle.size.x || Math.Abs(skid.min.y + 2.03f) > 0.001f)
+                throw new Exception("HLT supports must retain axle width and meet the ground");
 
         // A half-metre lateral error should converge without a sideways jump.
         foreach (float start in new[] { -0.5f, 0.5f })

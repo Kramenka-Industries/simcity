@@ -25,7 +25,9 @@ internal static class CargoPricing
     /// <summary>Applies the launcher price before the server checks and debits the loadout budget.</summary>
     public static void SetUnitPrice(string carriedUnit, ref float costPerUnit)
     {
-        costPerUnit = LauncherPrice(carriedUnit) ?? costPerUnit;
+        var price = LauncherPrice(carriedUnit);
+        CargoLog.Trace?.Invoke($"Cargo price {carriedUnit} stock={costPerUnit}M, applied={price ?? costPerUnit}M");
+        costPerUnit = price ?? costPerUnit;
     }
 
     /// <summary>Replaces the cargo portion of the aircraft value with the price of the remaining payload.</summary>
@@ -50,6 +52,7 @@ internal static class CargoPricing
                 foreach (var model in models)
                     total += LauncherPrice(model.GetDefinition().jsonKey) ?? rate;
             }
+            CargoLog.Trace?.Invoke($"{CargoDiagnostics.UnitLabel(___aircraft)} cargo value station={station.Number}, stock={station.Ammo * rate}M, remaining={total}M");
             __result += total - station.Ammo * rate;
         }
     }

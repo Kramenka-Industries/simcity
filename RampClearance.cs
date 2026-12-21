@@ -47,7 +47,7 @@ internal static class RampClearance
     private static bool IsRamp(Collider collider) => collider.name is "ramp" or "Aryx_Cargo1_Ramp";
 
     /// <summary>Suppresses contacts until the vehicle clears the exit or the coroutine is disposed.</summary>
-    internal static IEnumerator ProtectExit(Aircraft aircraft, GroundVehicle vehicle, Action<int> reportPairs)
+    internal static IEnumerator ProtectExit(Aircraft aircraft, GroundVehicle vehicle, Action<int> reportPairs, Action restored = null)
     {
         var exit = ExitColliders(aircraft, aircraft.definition.jsonKey);
         var cargo = vehicle.GetComponentsInChildren<Collider>();
@@ -78,6 +78,7 @@ internal static class RampClearance
         {
             foreach (var (obstacle, body) in pairs)
                 if (obstacle != null && body != null) Physics.IgnoreCollision(obstacle, body, false);
+            restored?.Invoke();
         }
     }
 

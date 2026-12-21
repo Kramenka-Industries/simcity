@@ -125,7 +125,12 @@ station.Number = 3;
 station.Weapons.Insert(0, null);
 Check(release.TryQueueGroundDrop(parked, bayCargo, station, false, true) && closed.Sent == (3, 1),
     "Pilot requests the correct server station and bay");
-parked.radarAlt = 10f;
+parked.speed = 2.5f;
+Check(release.TryQueueGroundDrop(parked, bayCargo, station, false, true), "Rolling on the runway still queues a drop");
+parked.radarAlt = 5f;
+Check(release.TryQueueGroundDrop(parked, bayCargo, station, false, true), "Last ground height queues a drop");
+parked.speed = 0f;
+parked.radarAlt = 5.01f;
 Check(!release.TryQueueGroundDrop(parked, bayCargo, station, true, true), "Airdrop keeps native door behavior");
 parked.radarAlt = 0f;
 bayCargo.ammo = 0;
@@ -270,8 +275,10 @@ TestApi.SetState(TestApi.State.ApplyingOps);
 TestApi.SetState(TestApi.State.Ready);
 Check(refreshes == 3, "Remove handlers on unload");
 PricingTests.Run();
+CargoLogTests.Run();
 RampTests.Run();
-Console.WriteLine("Cargo inventory, policy, deployment, pricing and Blueprinter lifecycle checks passed.");
+DeploymentDiagnosticsTests.Run(parked);
+Console.WriteLine("Cargo logging, inventory, policy, deployment, pricing and Blueprinter lifecycle checks passed.");
 
 /// <summary>Simulates the public loading lifecycle of Blueprinter 2.2.1.</summary>
 static class TestApi
