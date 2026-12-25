@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>14.0</LangVersion>
+    <GameDir Condition="'$(GameDir)' == ''">$(NUCLEAR_OPTION_GAME)</GameDir>
+    <GameDir Condition="'$(GameDir)' == '' and Exists('$(HOME)/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common/Nuclear Option/NuclearOption_Data')">$(HOME)/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common/Nuclear Option</GameDir>
+    <GameDir Condition="'$(GameDir)' == ''">$(HOME)/.steam/steam/steamapps/common/Nuclear Option</GameDir>
+    <GameManagedDir>$(GameDir)/NuclearOption_Data/Managed</GameManagedDir>
+    <GameCoreDir>$(GameDir)/BepInEx/core</GameCoreDir>
+  </PropertyGroup>
+</Project>

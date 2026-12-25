@@ -1,281 +1,279 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using BepInEx;
 using BepInEx.Configuration;
 using HarmonyLib;
-using NuclearOption.Networking;
-using UnityEngine;
 
-// Contains the BepInEx plugin and cargo integration.
-namespace Simcity
+namespace Simcity;
+
+/// <summary>Integrates aircraft cargo limits, vehicle selection and server deployment with Nuclear Option.</summary>
+[BepInDependency("com.nikkorap.blueprinter", BepInDependency.DependencyFlags.SoftDependency)]
+[BepInPlugin(PluginId, "SimcityCargo", "0.9.8")]
+public sealed class SimcityPlugin : BaseUnityPlugin
 {
-    /// <summary>Installs the game hooks used by the cargo options.</summary>
-    [BepInPlugin("ki.simcity", "KI Simcity Cargo", "0.8.0")]
-    public sealed class SimcityPlugin : BaseUnityPlugin
+    private const string PluginId = "ki.simcity";
+
+    // Harmony callbacks share the live plugin until Unity destroys it.
+    private static SimcityPlugin instance;
+    private readonly CargoDeployment deployment = new();
+    private Harmony harmony;
+    private BlueprinterIntegration blueprinter;
+    private ConfigEntry<CargoVerbosity> verbosity;
+    private ConfigEntry<string> vehicleSet;
+    private ConfigEntry<string> denylist;
+    private string[] denied;
+    private readonly HashSet<CargoLimits> supportedBays = new();
+
+    /// <summary>Binds the plugin configuration and registers game callbacks.</summary>
+    private void Awake()
     {
-        /// <summary>Current plugin instance used by static Harmony callbacks.</summary>
-        private static SimcityPlugin instance;
-        /// <summary>Owns the Harmony patches installed by this plugin.</summary>
-        private Harmony harmony;
-        /// <summary>Per-aircraft registries that add cargo mounts and assign deployable vehicles.</summary>
-        private VehicleCargoRegistry[] registries;
-        /// <summary>Cargo taller than this many meters is spawned clear of the aircraft.</summary>
-        private ConfigEntry<float> tallCargoHeightThreshold;
-        /// <summary>Distance in meters ahead of the aircraft at which tall cargo is spawned.</summary>
-        private ConfigEntry<float> tallCargoClearanceDistance;
-        /// <summary>Which logistics vehicle family (HLT, MSV, or Both) is offered as cargo.</summary>
-        private ConfigEntry<string> vehicleSet;
-        /// <summary>Comma-separated words that exclude a vehicle from generated cargo.</summary>
-        private ConfigEntry<string> vehicleNameDenylist;
-        /// <summary>Burst cargo waiting for its first unit to spawn, keyed by owning unit.</summary>
-        private static readonly Dictionary<Unit, PendingBurst> pendingBursts = new Dictionary<Unit, PendingBurst>();
-        /// <summary>Distance in meters behind the aircraft at which the first burst unit is spawned.</summary>
-        private const float BurstDropBehindDistance = 40f;
-        /// <summary>Extra meters of separation added for each later burst unit.</summary>
-        private const float BurstDropSpacing = 4f;
+        instance = this;
+        BindSettings();
+        InstallHooks();
+    }
 
-        /// <summary>One burst cargo waiting for the game to spawn its first unit.</summary>
-        private sealed class PendingBurst
+    /// <summary>Reads the cargo settings and subscribes to denylist updates.</summary>
+    private void BindSettings()
+    {
+        verbosity = Config.Bind("Logging", "Verbosity", CargoVerbosity.Info,
+            "SimcityCargo only. Errors, Warnings, Info (deployments), Debug (decisions), Trace (vehicles and physics).");
+        verbosity.SettingChanged += ConfigureLogging;
+        vehicleSet = Config.Bind("Cargo", "VehicleSet", "HLT",
+            new ConfigDescription("Logistics family in Manage Cargo. The MSV R9 is available in all three modes.",
+                new AcceptableValueList<string>("HLT", "MSV", "Both")));
+        denylist = Config.Bind("Cargo", "VehicleNameDenylist", "hypersonic,ballistic,nuclear",
+            "Comma-separated words to hide in the cargo selector, ignoring case.");
+        denied = CargoPolicy.ParseDenylist(denylist.Value);
+        denylist.SettingChanged += OnCargoSettingsChanged;
+        vehicleSet.SettingChanged += OnCargoSettingsChanged;
+        ConfigureLogging(this, EventArgs.Empty);
+    }
+
+    /// <summary>Routes enabled levels to the plugin's BepInEx source.</summary>
+    private void ConfigureLogging(object sender, EventArgs args)
+    {
+        CargoLog.Configure(verbosity.Value, Logger.LogError, Logger.LogWarning, Logger.LogInfo);
+        CargoLog.Info?.Invoke($"Logging at {verbosity.Value}, vehicle set={vehicleSet.Value}");
+        CargoLog.Debug?.Invoke($"Denylist={denylist.Value}");
+    }
+
+    /// <summary>Refreshes the selector settings and records changes for troubleshooting.</summary>
+    private void OnCargoSettingsChanged(object sender, EventArgs args)
+    {
+        denied = CargoPolicy.ParseDenylist(denylist.Value);
+        CargoLog.Debug?.Invoke($"Vehicle set={vehicleSet.Value}, denylist={denylist.Value}");
+    }
+
+    /// <summary>Patches the game and subscribes to Blueprinter when available.</summary>
+    private void InstallHooks()
+    {
+        harmony = new Harmony(PluginId);
+        harmony.Patch(AccessTools.Method(typeof(Encyclopedia), "AfterLoad", Type.EmptyTypes),
+            postfix: new HarmonyMethod(typeof(SimcityPlugin), nameof(ConfigureBays)));
+        // The selector, saved loadouts and server reservations all read the same synchronized HQ flag.
+        harmony.Patch(AccessTools.PropertySetter(typeof(FactionHQ), nameof(FactionHQ.NetworkignoreCargoSupply)),
+            prefix: new HarmonyMethod(typeof(CargoPolicy), nameof(CargoPolicy.IgnoreCargoSupply)));
+        harmony.Patch(AccessTools.Method(typeof(CargoManagerUI), "GetUnitsThatFit"),
+            postfix: new HarmonyMethod(typeof(SimcityPlugin), nameof(FilterVehicles)));
+        harmony.Patch(AccessTools.Method(typeof(WeaponChecker), nameof(WeaponChecker.VetCargo)),
+            prefix: new HarmonyMethod(typeof(CargoPricing), nameof(CargoPricing.SetUnitPrice)));
+        harmony.Patch(AccessTools.Method(typeof(WeaponManager), nameof(WeaponManager.GetCurrentValue)),
+            postfix: new HarmonyMethod(typeof(CargoPricing), nameof(CargoPricing.AdjustCurrentValue)));
+        harmony.Patch(AccessTools.Method(typeof(GroundVehicle), nameof(GroundVehicle.DeployFromRamp)),
+            postfix: new HarmonyMethod(typeof(SimcityPlugin), nameof(OnRampDeployment)));
+        harmony.Patch(AccessTools.Method(typeof(GroundVehicle), "OnStartClient"),
+            postfix: new HarmonyMethod(typeof(SimcityPlugin), nameof(OnClientVehicleSpawn)));
+        harmony.Patch(AccessTools.Method(typeof(UnitCargo), nameof(UnitCargo.Fire)),
+            prefix: new HarmonyMethod(typeof(SimcityPlugin), nameof(OnCargoFire)));
+        harmony.Patch(AccessTools.Method(typeof(UnitCargo), nameof(UnitCargo.ServerCargoDrop)),
+            prefix: new HarmonyMethod(typeof(SimcityPlugin), nameof(OnServerRequest)));
+        harmony.Patch(AccessTools.Method(typeof(UnitCargo), nameof(UnitCargo.DeployNext)),
+            postfix: new HarmonyMethod(typeof(SimcityPlugin), nameof(OnDeployNext)));
+
+        // A game update can change either generated method independently of the cargo hooks.
+        try
         {
-            /// <summary>The burst cargo option being deployed.</summary>
-            public CargoOption Option;
-            /// <summary>When this pending burst stops being valid.</summary>
-            public float Expires;
+            harmony.Patch(RampCleanup.Continuation(),
+                transpiler: new HarmonyMethod(typeof(RampCleanup), nameof(RampCleanup.Guard)));
+            CargoLog.Debug?.Invoke("Ramp shutdown guard installed");
+        }
+        catch (Exception error)
+        {
+            CargoLog.Warning?.Invoke("Ramp shutdown guard unavailable: " + error);
         }
 
-        /// <summary>Install the encyclopedia and weapon registration hooks.</summary>
-        private void Awake()
+        try
         {
-            instance = this;
-            tallCargoHeightThreshold = Config.Bind("Cargo deployment", "TallCargoHeightThreshold", 3.6f,
-                "Cargo whose unit is taller than this many meters is spawned clear of the aircraft to avoid clipping into the bay.");
-            tallCargoClearanceDistance = Config.Bind("Cargo deployment", "TallCargoClearanceDistance", 20f,
-                "Distance in meters ahead of the aircraft at which tall cargo is spawned. Set to 0 to disable the clearance.");
-            vehicleSet = Config.Bind("Cargo", "VehicleSet", "HLT",
-                new ConfigDescription("Which logistics vehicle family is offered as generated cargo. HLT and MSV hide each other's matching vehicles.",
-                    new AcceptableValueList<string>("HLT", "MSV", "Both")));
-            vehicleNameDenylist = Config.Bind("Cargo", "VehicleNameDenylist", "hypersonic,ballistic,nuclear",
-                "Comma-separated words that exclude a vehicle from generated cargo when its name contains one (case-insensitive).");
-
-            registries = new VehicleCargoRegistry[]
-            {
-                new CargoRegistry(Logger),
-                new ChimeraCargoRegistry(Logger),
-                new IbisCargoRegistry(Logger),
-            };
-            var afterLoad = typeof(Encyclopedia).GetMethod("AfterLoad", BindingFlags.Instance | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
-            if (afterLoad == null)
-            {
-                Logger.LogError("Encyclopedia.AfterLoad() was not found; cargo options were not installed.");
-                return;
-            }
-
-            harmony = new Harmony("ki.simcity");
-            // Re-register cargo after the game rebuilds its encyclopedia lookups.
-            harmony.Patch(afterLoad, postfix: new HarmonyMethod(typeof(SimcityPlugin), nameof(OnEncyclopediaLoaded)));
-            // Replace the cloned cargo payload before the weapon joins the aircraft.
-            harmony.Patch(AccessTools.Method(typeof(WeaponManager), nameof(WeaponManager.RegisterWeapon)),
-                prefix: new HarmonyMethod(typeof(SimcityPlugin), nameof(BeforeRegisterWeapon)));
-            PatchCargoRailLaunch();
-            PatchCargoSpawn();
-            PatchOptionalBlueprinterLoad();
-            Logger.LogInfo("Cargo hooks installed.");
+            harmony.Patch(CargoDiagnostics.RearmHandler(),
+                prefix: new HarmonyMethod(typeof(SimcityPlugin), nameof(OnRearm)));
+        }
+        catch (Exception error)
+        {
+            CargoLog.Warning?.Invoke("Rearm diagnostics unavailable: " + error);
         }
 
-        /// <summary>Install the tall-cargo deployment clearance on the cargo rail launch.</summary>
-        private void PatchCargoRailLaunch()
+        try
         {
-            var railLaunch = AccessTools.Method(typeof(MountedUnit), "RailLaunch");
-            if (railLaunch == null)
-            {
-                Logger.LogWarning("MountedUnit.RailLaunch() was not found; tall cargo deployment clearance is unavailable.");
-                return;
-            }
-
-            harmony.Patch(railLaunch, prefix: new HarmonyMethod(typeof(SimcityPlugin), nameof(BeforeCargoRailLaunch)));
-        }
-
-        /// <summary>Install the burst cargo hook on the server unit spawner.</summary>
-        private void PatchCargoSpawn()
-        {
-            var spawnUnit = AccessTools.Method(typeof(Spawner), "SpawnUnit");
-            if (spawnUnit == null)
-            {
-                Logger.LogWarning("Spawner.SpawnUnit() was not found; burst cargo loadouts are unavailable.");
-                return;
-            }
-
-            harmony.Patch(spawnUnit, postfix: new HarmonyMethod(typeof(SimcityPlugin), nameof(AfterSpawnUnit)));
-        }
-
-        /// <summary>Register optional cargo after Blueprinter finishes applying mod assets.</summary>
-        private void PatchOptionalBlueprinterLoad()
-        {
-            // Scan loaded assemblies so the base plugin has no Blueprinter reference.
-            var runnerType = AppDomain.CurrentDomain.GetAssemblies()
-                .Select(assembly => assembly.GetType("Blueprinter.PatchRunner", false))
+            var api = AppDomain.CurrentDomain.GetAssemblies()
+                .Select(assembly => assembly.GetType("Blueprinter.Api"))
                 .FirstOrDefault(type => type != null);
-            if (runnerType == null) return;
+            blueprinter = BlueprinterIntegration.Subscribe(api, OnBlueprinterReady);
+            CargoLog.Debug?.Invoke(blueprinter == null ? "Blueprinter absent" : "Subscribed to Blueprinter");
+        }
+        catch (Exception error)
+        {
+            CargoLog.Warning?.Invoke("Blueprinter integration unavailable: " + error);
+        }
+    }
 
-            var applyAll = AccessTools.Method(runnerType, "ApplyAllOps");
-            if (applyAll == null)
+    /// <summary>Detaches configuration and loading callbacks and removes the plugin’s patches.</summary>
+    private void OnDestroy()
+    {
+        CargoLog.Debug?.Invoke("Removing cargo hooks");
+        if (verbosity != null) verbosity.SettingChanged -= ConfigureLogging;
+        if (vehicleSet != null) vehicleSet.SettingChanged -= OnCargoSettingsChanged;
+        if (denylist != null) denylist.SettingChanged -= OnCargoSettingsChanged;
+        blueprinter?.Dispose();
+        harmony?.UnpatchSelf();
+        CargoLog.Reset();
+        instance = null;
+    }
+
+    /// <summary>Refreshes cargo limits for loaded mods and logs any failure.</summary>
+    private void OnBlueprinterReady()
+    {
+        // Blueprinter invokes all subscribers synchronously. Keep our failures local.
+        try
+        {
+            CargoLog.Debug?.Invoke("Blueprinter ready, refreshing cargo limits");
+            var encyclopedia = Encyclopedia.i;
+            if (encyclopedia != null) ConfigureBays(encyclopedia);
+        }
+        catch (Exception error)
+        {
+            CargoLog.Error?.Invoke("Could not refresh cargo after Blueprinter loaded: " + error);
+        }
+    }
+
+    /// <summary>Updates aircraft prefabs and rebuilds the set of bay limits used by the selector.</summary>
+    private static void ConfigureBays(Encyclopedia __instance)
+    {
+        CargoLog.Debug?.Invoke("Refreshing supported cargo bays");
+        instance.supportedBays.Clear();
+        foreach (var definition in __instance.aircraft)
+        {
+            if (definition == null || !CargoPolicy.Supports(definition.jsonKey) || definition.unitPrefab == null) continue;
+            var aircraft = definition.unitPrefab.GetComponent<Aircraft>();
+            if (aircraft == null || aircraft.weaponManager == null || aircraft.weaponManager.hardpointSets == null) continue;
+
+            foreach (var set in aircraft.weaponManager.hardpointSets)
             {
-                Logger.LogWarning("Blueprinter patch runner was found, but ApplyAllOps() was not; optional cargo may be unavailable.");
-                return;
-            }
-
-            harmony.Patch(applyAll, postfix: new HarmonyMethod(typeof(SimcityPlugin), nameof(OnBlueprinterDefinitionsLoaded)));
-            Logger.LogInfo("Optional Blueprinter cargo hook installed.");
-        }
-
-        /// <summary>Remove this plugin's Harmony patches when Unity destroys it.</summary>
-        private void OnDestroy()
-        {
-            if (harmony != null) harmony.UnpatchSelf();
-            instance = null;
-        }
-
-        /// <summary>Register cargo after the game rebuilds its definition lookups.</summary>
-        private static void OnEncyclopediaLoaded(Encyclopedia __instance)
-        {
-            if (instance == null) return;
-            var family = SelectedFamily();
-            var denylist = ParseDenylist(instance.vehicleNameDenylist.Value);
-            foreach (var registry in instance.registries)
-            {
-                try { registry.Register(__instance, family, denylist); }
-                catch (Exception error) { instance.Logger.LogError("Could not register " + registry.DisplayName + " cargo: " + error); }
-            }
-        }
-
-        /// <summary>Read the configured logistics vehicle family.</summary>
-        private static VehicleFamily SelectedFamily()
-        {
-            switch (instance.vehicleSet.Value)
-            {
-                case "MSV": return VehicleFamily.MSV;
-                case "Both": return VehicleFamily.Both;
-                default: return VehicleFamily.HLT;
-            }
-        }
-
-        /// <summary>Split the configured denylist into trimmed words.</summary>
-        private static string[] ParseDenylist(string value)
-        {
-            if (string.IsNullOrEmpty(value)) return new string[0];
-
-            var parts = value.Split(',');
-            var words = new List<string>();
-            for (var i = 0; i < parts.Length; i++)
-            {
-                var word = parts[i].Trim();
-                if (word.Length > 0) words.Add(word);
-            }
-            return words.ToArray();
-        }
-
-        /// <summary>Register optional vehicles once Blueprinter has applied its patches.</summary>
-        private static void OnBlueprinterDefinitionsLoaded(Encyclopedia __0)
-        {
-            OnEncyclopediaLoaded(__0);
-        }
-
-        /// <summary>Assign the selected mount's deployable vehicle before registration.</summary>
-        private static void BeforeRegisterWeapon(Weapon weapon, WeaponMount weaponMount)
-        {
-            if (instance == null) return;
-            foreach (var registry in instance.registries) registry.AttachCargo(weapon, weaponMount);
-        }
-
-        /// <summary>Spawn tall cargo clear of the aircraft and arm burst loadouts before they deploy.</summary>
-        private static void BeforeCargoRailLaunch(MountedUnit __instance)
-        {
-            if (instance == null || __instance == null || __instance.info == null) return;
-
-            var burst = FindBurstOption(__instance.info);
-            if (burst != null && __instance.attachedUnit != null && __instance.attachedUnit.IsServer)
-            {
-                pendingBursts[__instance.attachedUnit] = new PendingBurst { Option = burst, Expires = Time.time + 60f };
-            }
-
-            var threshold = instance.tallCargoHeightThreshold.Value;
-            var tall = false;
-            foreach (var registry in instance.registries)
-            {
-                if (registry.IsTallCargo(__instance.info, threshold))
-                {
-                    tall = true;
-                    break;
-                }
-            }
-            if (!tall) return;
-
-            var distance = instance.tallCargoClearanceDistance.Value;
-            if (distance <= 0f) return;
-
-            var rail = Traverse.Create(__instance).Field("railVector").GetValue<Vector3>();
-            if (rail.sqrMagnitude < 0.0001f) return;
-
-            var mountedPosition = Traverse.Create(__instance).Field("mountedPosition").GetValue<Vector3>();
-            __instance.transform.localPosition = mountedPosition + rail.normalized * distance;
-        }
-
-        /// <summary>Start the remaining burst spawns once the game spawns the first unit.</summary>
-        private static void AfterSpawnUnit(Unit __result, UnitDefinition unit, Vector3 velocity, Unit owner, Player player)
-        {
-            if (instance == null || owner == null || unit == null) return;
-
-            PendingBurst pending;
-            if (!pendingBursts.TryGetValue(owner, out pending)) return;
-            if (pending.Expires < Time.time)
-            {
-                pendingBursts.Remove(owner);
-                return;
-            }
-            if (pending.Option.Vehicle == null || unit.jsonKey != pending.Option.Vehicle.jsonKey) return;
-
-            pendingBursts.Remove(owner);
-            instance.StartCoroutine(instance.SpawnBurst(pending.Option, velocity, owner, player));
-        }
-
-        /// <summary>Spawn the rest of a burst cargo behind the aircraft after a short delay between each unit.</summary>
-        private IEnumerator SpawnBurst(CargoOption option, Vector3 velocity, Unit owner, Player player)
-        {
-            var vehicles = option.BurstVehicles;
-            if (vehicles == null) yield break;
-
-            for (var i = 0; i < vehicles.Length; i++)
-            {
-                if (option.BurstInterval > 0f) yield return new WaitForSeconds(option.BurstInterval);
-                if (owner == null || NetworkSceneSingleton<Spawner>.i == null) yield break;
-
-                // Drop relative to the aircraft's current heading so the stream always falls behind it.
-                var dropRotation = owner.transform.rotation;
-                var dropPosition = owner.transform.position - owner.transform.forward * (BurstDropBehindDistance + i * BurstDropSpacing);
-                try
-                {
-                    NetworkSceneSingleton<Spawner>.i.SpawnUnit(vehicles[i], dropPosition, dropRotation, velocity, owner, player);
-                }
-                catch (Exception error)
-                {
-                    Logger.LogError("Could not spawn burst cargo: " + error);
-                    yield break;
-                }
+                if (set?.weaponOptions == null || !set.weaponOptions.Any(mount => mount != null && mount.Cargo)) continue;
+                var stock = new CargoLimits(set.dimensions, set.massLimit);
+                var limits = CargoPolicy.ExpandBay(definition.jsonKey, set.name, stock);
+                // WeaponChecker and Hardpoint.SpawnMount both read these limits from the prefab.
+                // The single native mount must retain its serialized list of unit keys.
+                set.dimensions = limits.dimensions;
+                set.massLimit = limits.massLimit;
+                instance.supportedBays.Add(limits);
+                CargoLog.Debug?.Invoke($"{definition.jsonKey} {set.name} {stock.dimensions} m, {stock.massLimit} kg -> {set.dimensions} m, {set.massLimit} kg");
             }
         }
+    }
 
-        /// <summary>Find the burst cargo option behind a weapon information, if any.</summary>
-        private static CargoOption FindBurstOption(WeaponInfo info)
+    /// <summary>Removes hidden vehicles from the displayed choices for supported cargo bays.</summary>
+    private static void FilterVehicles(CargoLimits cargo, List<UnitDefinition> outList)
+    {
+        if (!instance.supportedBays.Contains(cargo))
         {
-            foreach (var registry in instance.registries)
-            {
-                var option = registry.FindByInfo(info);
-                if (option != null && option.BurstVehicles != null && option.BurstVehicles.Length > 0) return option;
-            }
-            return null;
+            CargoLog.Trace?.Invoke($"Selector skipped unknown bay {cargo.dimensions} m, {cargo.massLimit} kg");
+            return;
         }
+        // Filtering the picker alone preserves saved and remote loadouts.
+        int before = outList.Count;
+        CargoPolicy.FilterVehicles(outList, instance.denied, instance.vehicleSet.Value);
+        CargoLog.Debug?.Invoke($"Selector {instance.vehicleSet.Value}, {cargo.massLimit} kg, showing {outList.Count}/{before} choices");
+    }
+
+    /// <summary>Reports a station mismatch before the game processes the unchanged rearm message.</summary>
+    private static void OnRearm(Unit __instance, RearmEventArgs __0)
+    {
+        if (CargoLog.Warning == null) return;
+        var warning = CargoDiagnostics.RearmMismatch(__instance, __0);
+        if (warning != null) CargoLog.Warning?.Invoke(warning);
+    }
+
+    /// <summary>Queues the local pilot's first ground release while leaving open ramps and airborne drops to the game.</summary>
+    private static bool OnCargoFire(UnitCargo __instance, Unit owner, WeaponStation weaponStation,
+        CarriedUnit ___currentlyDeployingUnit, bool ___serverDropPending)
+    {
+        if (owner is not Aircraft aircraft || !GameManager.IsLocalAircraft(aircraft) ||
+            !CargoPolicy.Supports(aircraft.definition.jsonKey)) return true;
+        bool moving = ___currentlyDeployingUnit != null && ___currentlyDeployingUnit.gameObject.activeSelf;
+        if (___serverDropPending || moving)
+        {
+            CargoLog.Trace?.Invoke($"{CargoDiagnostics.Carrier(aircraft)} release busy, pending={___serverDropPending}, moving={moving}");
+            return true;
+        }
+        CargoLog.Debug?.Invoke($"{CargoDiagnostics.Carrier(aircraft)} release requested, station={weaponStation.Number}, " +
+            $"loaded={__instance.GetAmmoLoaded()}, speed={aircraft.speed:F1} m/s, radarAlt={aircraft.radarAlt:F2} m");
+        return !instance.deployment.TryQueueGroundDrop(aircraft, __instance, weaponStation, aircraft.IsServer, aircraft.HasAuthority);
+    }
+
+    /// <summary>Records the server's bay state before it accepts or ignores a release request.</summary>
+    private static void OnServerRequest(UnitCargo __instance, CarriedUnit ___currentlyDeployingUnit, bool ___serverDropPending)
+    {
+        if (CargoLog.Debug == null) return;
+        var aircraft = __instance.GetAircraft();
+        if (aircraft == null || !aircraft.IsServer || !CargoPolicy.Supports(aircraft.definition.jsonKey)) return;
+        bool moving = ___currentlyDeployingUnit != null && ___currentlyDeployingUnit.gameObject.activeSelf;
+        CargoLog.Debug?.Invoke($"{CargoDiagnostics.Carrier(aircraft)} release received, loaded={__instance.GetAmmoLoaded()}, " +
+            $"pending={___serverDropPending}, moving={moving}, radarAlt={aircraft.radarAlt:F2} m");
+    }
+
+    /// <summary>Starts clearance for ground vehicles leaving a supported cargo bay.</summary>
+    private static void OnRampDeployment(GroundVehicle __instance, Unit ownerUnit)
+    {
+        if (ownerUnit is Aircraft aircraft && aircraft.IsServer)
+            instance.ProtectRamp(aircraft, __instance);
+    }
+
+    /// <summary>Protects a remote pilot's locally simulated aircraft when its vehicle appears on the ramp.</summary>
+    private static void OnClientVehicleSpawn(GroundVehicle __instance)
+    {
+        // DeployFromRamp runs only on the server. ClientCollisionDelay changes the root layer
+        // but leaves the child turret colliders active on the pilot's machine.
+        if (__instance.IsServer || !GameManager.IsLocalPlayer(__instance.Networkowner) ||
+            !GameManager.GetLocalAircraft(out var aircraft) || aircraft.radarAlt > 5f) return;
+        var separation = __instance.transform.position - aircraft.transform.position;
+        if (separation.sqrMagnitude <= aircraft.maxRadius * aircraft.maxRadius)
+            instance.ProtectRamp(aircraft, __instance);
+    }
+
+    /// <summary>Starts clearance immediately and reports missing collider pairs in the BepInEx log.</summary>
+    private void ProtectRamp(Aircraft aircraft, GroundVehicle vehicle)
+    {
+        var carrier = aircraft.definition.jsonKey;
+        if (!CargoPolicy.Supports(carrier)) return;
+        if (aircraft.IsServer) GroundRoll.Begin(this, aircraft, vehicle);
+        StartCoroutine(RampClearance.ProtectExit(aircraft, vehicle, count =>
+        {
+            var log = count == 0 ? CargoLog.Warning : CargoLog.Debug;
+            log?.Invoke($"{CargoDiagnostics.Carrier(aircraft)} ramp {CargoDiagnostics.UnitLabel(vehicle)}, " +
+                $"simplePhysics={aircraft.simplePhysics}, protected pairs={count}");
+        }, () => CargoLog.Debug?.Invoke($"{CargoDiagnostics.UnitLabel(vehicle)} ramp protection ended")));
+    }
+
+    /// <summary>Reports confirmed drops to the pilot and schedules server-side Hexhound bursts.</summary>
+    private static void OnDeployNext(UnitCargo __instance, CarriedUnit ___currentlyDeployingUnit)
+    {
+        var aircraft = __instance.GetAircraft();
+        if (aircraft == null || ___currentlyDeployingUnit == null) return;
+        if (!CargoPolicy.Supports(aircraft.definition.jsonKey) || (!aircraft.IsServer && !GameManager.IsLocalAircraft(aircraft))) return;
+        CargoLog.Info?.Invoke($"{CargoDiagnostics.Carrier(aircraft)} deploying {___currentlyDeployingUnit.GetDefinition().jsonKey}, remaining={__instance.GetAmmoLoaded()}");
+        if (!aircraft.IsServer) return;
+        var next = instance.deployment.BeginDrop(aircraft, __instance, ___currentlyDeployingUnit);
+        if (next != null) instance.StartCoroutine(next);
     }
 }
