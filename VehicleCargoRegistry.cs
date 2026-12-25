@@ -159,13 +159,13 @@ namespace Simcity
         /// <summary>Replace the cloned cargo payload with the selected vehicle.</summary>
         public void AttachCargo(Weapon weapon, WeaponMount mount)
         {
-            var cargo = weapon as MountedCargo;
+            var cargo = weapon as MountedUnit;
             if (cargo == null || mount == null) return;
 
             CargoOption option;
             if (!mounts.TryGetValue(mount, out option)) return;
 
-            cargo.cargo = option.Vehicle;
+            cargo.definition = option.Vehicle;
             cargo.info = option.Info;
             if (!option.LoggedMass)
             {
@@ -295,10 +295,10 @@ namespace Simcity
                 {
                     if (mount == null || IsOurMount(mount) || !mount.Cargo || mount.prefab == null) continue;
 
-                    foreach (var cargo in mount.prefab.GetComponentsInChildren<MountedCargo>(true))
+                    foreach (var cargo in mount.prefab.GetComponentsInChildren<MountedUnit>(true))
                     {
-                        if (cargo == null || cargo.cargo == null || string.IsNullOrEmpty(cargo.cargo.jsonKey)) continue;
-                        existing.Add(cargo.cargo.jsonKey);
+                        if (cargo == null || cargo.definition == null || string.IsNullOrEmpty(cargo.definition.jsonKey)) continue;
+                        existing.Add(cargo.definition.jsonKey);
                     }
                 }
             }
@@ -395,7 +395,7 @@ namespace Simcity
         protected static bool IsSingleCargo(WeaponMount mount)
         {
             return mount.Cargo && mount.prefab != null &&
-                mount.prefab.GetComponentsInChildren<MountedCargo>(true).Length == 1;
+                mount.prefab.GetComponentsInChildren<MountedUnit>(true).Length == 1;
         }
 
         /// <summary>Resolve the unit definitions behind a list of vehicle keys.</summary>

@@ -88,10 +88,10 @@ namespace Simcity
         /// <summary>Install the tall-cargo deployment clearance on the cargo rail launch.</summary>
         private void PatchCargoRailLaunch()
         {
-            var railLaunch = AccessTools.Method(typeof(MountedCargo), "RailLaunch");
+            var railLaunch = AccessTools.Method(typeof(MountedUnit), "RailLaunch");
             if (railLaunch == null)
             {
-                Logger.LogWarning("MountedCargo.RailLaunch() was not found; tall cargo deployment clearance is unavailable.");
+                Logger.LogWarning("MountedUnit.RailLaunch() was not found; tall cargo deployment clearance is unavailable.");
                 return;
             }
 
@@ -191,7 +191,7 @@ namespace Simcity
         }
 
         /// <summary>Spawn tall cargo clear of the aircraft and arm burst loadouts before they deploy.</summary>
-        private static void BeforeCargoRailLaunch(MountedCargo __instance)
+        private static void BeforeCargoRailLaunch(MountedUnit __instance)
         {
             if (instance == null || __instance == null || __instance.info == null) return;
 
