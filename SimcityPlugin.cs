@@ -9,7 +9,7 @@ namespace Simcity;
 
 /// <summary>Integrates aircraft cargo limits, vehicle selection and server deployment with Nuclear Option.</summary>
 [BepInDependency("com.nikkorap.blueprinter", BepInDependency.DependencyFlags.SoftDependency)]
-[BepInPlugin(PluginId, "SimcityCargo", "0.9.8")]
+[BepInPlugin(PluginId, "SimcityCargo", "0.9.9")]
 public sealed class SimcityPlugin : BaseUnityPlugin
 {
     private const string PluginId = "ki.simcity";
@@ -91,7 +91,7 @@ public sealed class SimcityPlugin : BaseUnityPlugin
         harmony.Patch(AccessTools.Method(typeof(UnitCargo), nameof(UnitCargo.DeployNext)),
             postfix: new HarmonyMethod(typeof(SimcityPlugin), nameof(OnDeployNext)));
 
-        // A game update can change either generated method independently of the cargo hooks.
+        // A game update can change the generated ramp continuation independently of the cargo hooks.
         try
         {
             harmony.Patch(RampCleanup.Continuation(),
@@ -101,16 +101,6 @@ public sealed class SimcityPlugin : BaseUnityPlugin
         catch (Exception error)
         {
             CargoLog.Warning?.Invoke("Ramp shutdown guard unavailable: " + error);
-        }
-
-        try
-        {
-            harmony.Patch(CargoDiagnostics.RearmHandler(),
-                prefix: new HarmonyMethod(typeof(SimcityPlugin), nameof(OnRearm)));
-        }
-        catch (Exception error)
-        {
-            CargoLog.Warning?.Invoke("Rearm diagnostics unavailable: " + error);
         }
 
         try
@@ -194,14 +184,6 @@ public sealed class SimcityPlugin : BaseUnityPlugin
         int before = outList.Count;
         CargoPolicy.FilterVehicles(outList, instance.denied, instance.vehicleSet.Value);
         CargoLog.Debug?.Invoke($"Selector {instance.vehicleSet.Value}, {cargo.massLimit} kg, showing {outList.Count}/{before} choices");
-    }
-
-    /// <summary>Reports a station mismatch before the game processes the unchanged rearm message.</summary>
-    private static void OnRearm(Unit __instance, RearmEventArgs __0)
-    {
-        if (CargoLog.Warning == null) return;
-        var warning = CargoDiagnostics.RearmMismatch(__instance, __0);
-        if (warning != null) CargoLog.Warning?.Invoke(warning);
     }
 
     /// <summary>Queues the local pilot's first ground release while leaving open ramps and airborne drops to the game.</summary>

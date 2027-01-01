@@ -6,7 +6,7 @@ using HarmonyLib;
 using Mono.Cecil;
 using Simcity;
 
-/// <summary>Checks the installed game's ramp cancellation path and rearm diagnostic hook.</summary>
+/// <summary>Checks the installed game's ramp cancellation path.</summary>
 internal static class DeploymentDiagnosticsTests
 {
     /// <summary>Exercises the production guard without launching the Unity player.</summary>
@@ -18,20 +18,6 @@ internal static class DeploymentDiagnosticsTests
         aircraft.definition.jsonKey = "Unsupported";
         if (RampCleanup.SupportedOwner(aircraft)) throw new Exception("Guard changed an unrelated aircraft");
         aircraft.definition.jsonKey = key;
-        var handler = CargoDiagnostics.RearmHandler();
-        if (handler.ReturnType != typeof(void)) throw new Exception("Unexpected rearm handler");
-        var stations = new int[aircraft.weaponStations.Count];
-        var args = new RearmEventArgs { Stations = stations };
-        if (CargoDiagnostics.RearmMismatch(aircraft, args) != null)
-            throw new Exception("Matching station count reported");
-        foreach (var sent in new[] { null, new int[stations.Length + 1], Array.Empty<int>() })
-        {
-            args.Stations = sent;
-            var warning = CargoDiagnostics.RearmMismatch(aircraft, args);
-            if (warning == null || !warning.Contains("QuadVTOL1#") || !warning.Contains($"local={stations.Length}") ||
-                !warning.Contains($"received={sent?.Length.ToString() ?? "null"}"))
-                throw new Exception("Missing rearm mismatch context");
-        }
         CheckContinuation();
     }
 

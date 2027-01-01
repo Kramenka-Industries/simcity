@@ -44,7 +44,7 @@ Choose **Logging → Verbosity** in the SimcityCargo configuration manager, or e
 | Level | Additional events |
 | --- | --- |
 | `Errors` | Plugin errors |
-| `Warnings` | Missing collision protection, integration failures and rearm mismatches |
+| `Warnings` | Invalid cargo bay indices, missing collision protection, trailer support issues and integration failures |
 | `Info` (default) | Startup settings and confirmed deployments |
 | `Debug` | Configuration changes, bay limits, selector totals, release requests, collision protection, guidance and trailer support |
 | `Trace` | Per-vehicle selection decisions, pricing, inventory, release routing and trailer motion during support |
@@ -54,8 +54,6 @@ Debug and Trace use SimcityCargo's BepInEx Info channel, so the standard file lo
 ## Troubleshooting multiplayer
 
 Set both client and server to `Debug` or `Trace`. Filter both copies of `BepInEx/LogOutput.log` for `SimcityCargo`. Match the aircraft ID (for example, `QuadVTOL1#42`) across the pilot and server logs. The pilot records `release requested`. The server records `release received` with the bay state. A pending request or a vehicle still moving down the ramp prevents another drop. Look for `deploying` to confirm the cargo count changed and `protected pairs` to confirm collision protection started.
-
-A `Rearm station mismatch` warning identifies the affected unit, the rearmer, and the received and local weapon station counts. Compare the server and client aircraft definitions and mod versions. SimcityCargo leaves the rearm message unchanged.
 
 ## Build and install
 
